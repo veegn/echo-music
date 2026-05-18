@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, Pause, Play, RefreshCw, Trash2, Disc3 } from "lucide-react";
+import { X, Pause, Play, RefreshCw, Trash2, Disc3, Loader2 } from "lucide-react";
+import Hls from "hls.js";
 
 type OfflineTrack = {
   songmid: string;
@@ -53,29 +54,91 @@ const OfflinePlayerModal: React.FC<OfflinePlayerModalProps> = ({
   onDelete,
 }) => {
   const audioRef = useRef<HTMLAudioElement>(null);
+  const hlsRef = useRef<Hls | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [autoPlayFailed, setAutoPlayFailed] = useState(false);
+  const [hlsLoading, setHlsLoading] = useState(false);
+
+  // Cleanup HLS on unmount or track change
+  useEffect(() => {
+    return () => {
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setIsPlaying(false);
     setCurrentTime(0);
     setDuration(0);
     setAutoPlayFailed(false);
+    setHlsLoading(false);
+
+    // Destroy previous HLS instance
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
   }, [track?.songmid]);
 
   useEffect(() => {
     if (!track || !audioRef.current) return;
-    const audio = audioRef.current;
-    audio.currentTime = 0;
-    audio.play().then(() => {
-      setIsPlaying(true);
-      setAutoPlayFailed(false);
-    }).catch(() => {
-      setIsPlaying(false);
-      setAutoPlayFailed(true);
-    });
+
+    const hlsUrl = `/api/offline-library/hls/${encodeURIComponent(track.songmid)}/index.m3u8`;
+
+    if (Hls.isSupported()) {
+      setHlsLoading(true);
+      const hls = new Hls({
+        enableWorker: true,
+        manifestLoadPolicy: {
+          default: {
+            maxTimeToFirstByteMs: 10000,
+            maxLoadTimeMs: 20000,
+            timeoutRetry: { maxNumRetry: 3, retryDelayMs: 1000, maxRetryDelayMs: 5000 },
+            errorRetry: { maxNumRetry: 3, retryDelayMs: 2000, maxRetryDelayMs: 10000 },
+          },
+        },
+      });
+
+      hls.attachMedia(audioRef.current);
+      hls.loadSource(hlsUrl);
+      hlsRef.current = hls;
+
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        setHlsLoading(false);
+        audioRef.current?.play().then(() => {
+          setIsPlaying(true);
+          setAutoPlayFailed(false);
+        }).catch(() => {
+          setIsPlaying(false);
+          setAutoPlayFailed(true);
+        });
+      });
+
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (data.fatal) {
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR || data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            setHlsLoading(false);
+          }
+        }
+      });
+    } else {
+      // Native fallback
+      const audio = audioRef.current;
+      audio.src = track.audioUrl;
+      audio.load();
+      audio.play().then(() => {
+        setIsPlaying(true);
+        setAutoPlayFailed(false);
+      }).catch(() => {
+        setIsPlaying(false);
+        setAutoPlayFailed(true);
+      });
+    }
   }, [track?.songmid]);
 
   if (!track) return null;
@@ -138,20 +201,12 @@ const OfflinePlayerModal: React.FC<OfflinePlayerModalProps> = ({
                 </div>
 
                 <div className="mt-8">
+                  {/* Progress bar — display only, no seek */}
                   <div className="mb-6 flex items-center gap-3">
                     <span className="w-10 shrink-0 text-right font-mono text-xs text-zinc-500">
                       {formatDuration(currentTime)}
                     </span>
-                    <div
-                      className="relative h-2 flex-1 cursor-pointer overflow-hidden rounded-full bg-zinc-800"
-                      onClick={(event) => {
-                        if (!audioRef.current || !duration) return;
-                        const rect = event.currentTarget.getBoundingClientRect();
-                        const ratio = (event.clientX - rect.left) / rect.width;
-                        audioRef.current.currentTime = ratio * duration;
-                        setCurrentTime(audioRef.current.currentTime);
-                      }}
-                    >
+                    <div className="relative h-2 flex-1 overflow-hidden rounded-full bg-zinc-800">
                       <motion.div
                         className="absolute inset-y-0 left-0 rounded-full bg-emerald-500"
                         style={{ width: duration ? `${(currentTime / duration) * 100}%` : "0%" }}
@@ -161,6 +216,14 @@ const OfflinePlayerModal: React.FC<OfflinePlayerModalProps> = ({
                       {formatDuration(duration)}
                     </span>
                   </div>
+
+                  {/* HLS loading indicator */}
+                  {hlsLoading && (
+                    <div className="mb-4 flex items-center justify-center gap-2 text-xs text-blue-300">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      Loading HLS stream...
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div className="flex items-center gap-5">
@@ -213,7 +276,6 @@ const OfflinePlayerModal: React.FC<OfflinePlayerModalProps> = ({
 
                   <audio
                     ref={audioRef}
-                    src={track.audioUrl}
                     preload="metadata"
                     onTimeUpdate={() => {
                       if (audioRef.current) setCurrentTime(audioRef.current.currentTime);

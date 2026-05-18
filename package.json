@@ -37,6 +37,7 @@
     "test:integration": "node scripts/integration-test.cjs",
     "test:integration:qqmusic": "node scripts/qqmusic-integration-test.cjs",
     "test:integration:qqmusic:real": "node scripts/qqmusic-integration-test.cjs",
+    "test:integration:hls": "node scripts/hls-integration-test.cjs",
     "test:all": "npm run test:server && npm run workspace:qqmusic:test && npm run test:integration && npm run test:integration:qqmusic",
     "test": "npm run test:all"
   },
@@ -45,6 +46,7 @@
     "cross-env": "^10.1.0",
     "express": "^5.2.1",
     "framer-motion": "^12.35.1",
+    "hls.js": "^1.5.0",
     "lucide-react": "^0.577.0",
     "qq-music-api": "file:packages/qq-music-api",
     "react": "^19.2.4",

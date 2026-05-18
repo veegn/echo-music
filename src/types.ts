@@ -16,11 +16,13 @@ export interface SongMeta {
         id?: number;
     };
     requestedBy: string;
+    interval?: number;
 }
 
 export interface RoomPlaybackSong extends SongMeta {
     playUrl?: string;
     playQuality?: string | number;
+    sourceUrl?: string;
 }
 
 export type Song = SongMeta;

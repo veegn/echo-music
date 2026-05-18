@@ -13,3 +13,5 @@ server/test-storage/
 .codex/
 .playwright-cli/
 output/
+.claude/
+tmpclaude-*

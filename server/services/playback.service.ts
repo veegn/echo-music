@@ -1,6 +1,8 @@
 import { Server } from "socket.io";
 import { logError, logInfo, logWarn } from "../logger.js";
+import { hlsConfig } from "../hls-config.js";
 import { Room, RoomPlaybackSong, Song } from "../types.js";
+import * as hlsTranscoderService from "./hls-transcoder.service.js";
 import * as musicCacheService from "./music-cache.service.js";
 import * as qqMusicService from "./qqmusic.service.js";
 import * as roomService from "./room.service.js";
@@ -26,6 +28,14 @@ function emitPlayerSync(room: Room, roomId: string, io: Server): void {
     });
 }
 
+/** Monotonic message ID generator to avoid Date.now() collisions. */
+let _msgIdCounter = 0;
+function nextMsgId(): number {
+    const now = Date.now();
+    _msgIdCounter = _msgIdCounter >= now ? _msgIdCounter + 1 : now;
+    return _msgIdCounter;
+}
+
 export function appendSystemMessage(
     room: Room,
     roomId: string,
@@ -34,7 +44,7 @@ export function appendSystemMessage(
     persist = false,
 ): void {
     const msg = {
-        id: Date.now(),
+        id: nextMsgId(),
         type: "system" as const,
         text,
     };
@@ -87,16 +97,45 @@ export async function setCurrentSongPlaybackInfo(
     }
 
     const nextQuality = quality ?? undefined;
-    const changed = room.currentSong.playUrl !== playableUrl || room.currentSong.playQuality !== nextQuality;
-    if (!changed) {
-        return false;
+
+    // Store the original CDN URL for HLS transcoding
+    room.currentSong.sourceUrl = playableUrl;
+
+    if (hlsConfig.enabled) {
+        // Start HLS transcoding — defer setting playUrl until download completes
+        try {
+            hlsTranscoderService.transcode(roomId, songmid, playableUrl, () => {
+                // HLS is ready: set playUrl now and broadcast
+                if (!room.currentSong || room.currentSong.songmid !== songmid) return;
+
+                const hlsUrl = `/api/hls/${roomId}/${songmid}/index.m3u8`;
+                room.currentSong.playUrl = hlsUrl;
+                room.currentSong.playQuality = nextQuality;
+                broadcastRoomState(room, roomId, io, true);
+
+                logInfo(TAG, "HLS ready, broadcasting playUrl", {
+                    roomId,
+                    songmid,
+                    quality: nextQuality ?? null,
+                });
+            });
+            logInfo(TAG, "Started HLS transcoding (deferred broadcast)", { roomId, songmid });
+            return true;
+        } catch (err) {
+            logWarn(TAG, "Failed to start HLS transcoding, falling back to direct URL", {
+                roomId,
+                songmid,
+                message: err instanceof Error ? err.message : String(err),
+            });
+        }
     }
 
+    // Non-HLS path: set playUrl immediately (direct CDN URL)
     room.currentSong.playUrl = playableUrl;
     room.currentSong.playQuality = nextQuality;
     broadcastRoomState(room, roomId, io, true);
 
-    logInfo(TAG, "Updated current song playback info", {
+    logInfo(TAG, "Updated current song playback info (direct)", {
         roomId,
         songmid,
         quality: nextQuality ?? null,
@@ -116,6 +155,10 @@ export async function warmCurrentSongPlayback(room: Room, roomId: string, io: Se
     try {
         const { playableUrl, quality } = await qqMusicService.resolveSongPlayback(currentSong.songmid, hostCookie);
         const changed = await setCurrentSongPlaybackInfo(room, roomId, io, currentSong.songmid, playableUrl, quality);
+
+        // Cache the song to local library in background
+        void cacheCurrentSong(room, roomId, playableUrl);
+
         if (changed) {
             logInfo(TAG, "Warmed current song playback URL", {
                 roomId,
@@ -149,6 +192,10 @@ export function setNextSongPlaybackInfo(
     }
 
     const nextQuality = quality ?? undefined;
+
+    // Store original CDN URL for next song
+    nextSong.sourceUrl = playableUrl;
+
     const changed = nextSong.playUrl !== playableUrl || nextSong.playQuality !== nextQuality;
     if (!changed) {
         return false;
@@ -342,6 +389,7 @@ export async function skipCurrentSong(
         return false;
     }
 
+    const oldSongmid = room.currentSong?.songmid;
     const skippedSongName = room.currentSong?.songname;
     logInfo(TAG, "Skip song", {
         roomId,
@@ -349,6 +397,11 @@ export async function skipCurrentSong(
         skippedSong: skippedSongName ?? "none",
         isAuto,
     });
+
+    // Stop HLS transcoder for the old song
+    if (oldSongmid && hlsConfig.enabled) {
+        hlsTranscoderService.stop(roomId, oldSongmid);
+    }
 
     room.lastSkipTime = Date.now();
     roomService.bumpSyncVersion(room);
@@ -389,24 +442,6 @@ export function applyPlaybackControl(
             room.isPlaying ? `${requestedBy} resumed playback` : `${requestedBy} paused playback`,
         );
     }
-}
-
-export function applyPlaybackSeek(
-    room: Room,
-    roomId: string,
-    io: Server,
-    requestedBy: string,
-    socketId: string,
-    currentTime: number,
-): void {
-    if (!room.currentSong) return;
-
-    roomService.assignSyncLeader(room, { id: socketId, name: requestedBy });
-    roomService.setPlaybackClock(room, currentTime, room.isPlaying);
-    roomService.bumpSyncVersion(room);
-    roomService.renewSyncLeaderLease(room);
-    roomService.saveRooms(room.id);
-    emitPlayerSync(room, roomId, io);
 }
 
 export async function startBatchPlayback(

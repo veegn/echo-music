@@ -27,6 +27,8 @@ export interface CachedTrackRecord {
     audioSourceUrl: string;
     audioLocalPath: string;
     audioSize: number;
+    /** 音频时长 (秒) */
+    duration: number;
     coverSourceUrl: string;
     coverLocalPath: string;
     requestedBy: string;
@@ -256,11 +258,12 @@ function rowToRecord(row: any[]): CachedTrackRecord {
         audioSourceUrl: String(row[6] || ""),
         audioLocalPath: String(row[7] || ""),
         audioSize: Number(row[8] || 0),
-        coverSourceUrl: String(row[9] || ""),
-        coverLocalPath: String(row[10] || ""),
-        requestedBy: String(row[11] || ""),
-        cachedAt: String(row[12] || ""),
-        lastPlayedAt: String(row[13] || ""),
+        duration: Number(row[9] || 0),
+        coverSourceUrl: String(row[10] || ""),
+        coverLocalPath: String(row[11] || ""),
+        requestedBy: String(row[12] || ""),
+        cachedAt: String(row[13] || ""),
+        lastPlayedAt: String(row[14] || ""),
     };
 }
 
@@ -377,6 +380,7 @@ async function performCacheSong(song: Song, audioUrl: string): Promise<void> {
         audioSourceUrl: audioUrl,
         audioLocalPath: audioPath,
         audioSize,
+        duration: Number((song as any).interval || existing?.duration || 0),
         coverSourceUrl,
         coverLocalPath: fileExists(coverPath) ? coverPath : "",
         requestedBy: normalized.requestedBy,
@@ -503,10 +507,10 @@ function upsertRecord(record: CachedTrackRecord): void {
     db.prepare(
         `INSERT INTO cached_tracks (
             songmid, songname, singer, albumname, albummid, intro,
-            audio_source_url, audio_local_path, audio_size,
+            audio_source_url, audio_local_path, audio_size, duration,
             cover_source_url, cover_local_path, requested_by,
             cached_at, last_played_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(songmid) DO UPDATE SET
             songname=excluded.songname,
             singer=excluded.singer,
@@ -516,6 +520,7 @@ function upsertRecord(record: CachedTrackRecord): void {
             audio_source_url=excluded.audio_source_url,
             audio_local_path=excluded.audio_local_path,
             audio_size=excluded.audio_size,
+            duration=excluded.duration,
             cover_source_url=excluded.cover_source_url,
             cover_local_path=excluded.cover_local_path,
             requested_by=excluded.requested_by,
@@ -531,6 +536,7 @@ function upsertRecord(record: CachedTrackRecord): void {
         record.audioSourceUrl ?? "",
         record.audioLocalPath ?? "",
         record.audioSize ?? 0,
+        record.duration ?? 0,
         record.coverSourceUrl ?? "",
         record.coverLocalPath ?? "",
         record.requestedBy ?? "",
@@ -551,6 +557,7 @@ function createSchema(): void {
             audio_source_url TEXT NOT NULL,
             audio_local_path TEXT NOT NULL,
             audio_size INTEGER NOT NULL DEFAULT 0,
+            duration INTEGER NOT NULL DEFAULT 0,
             cover_source_url TEXT NOT NULL,
             cover_local_path TEXT NOT NULL,
             requested_by TEXT NOT NULL,
@@ -562,6 +569,12 @@ function createSchema(): void {
         CREATE INDEX IF NOT EXISTS idx_cached_tracks_singer ON cached_tracks(singer);
         CREATE INDEX IF NOT EXISTS idx_cached_tracks_albumname ON cached_tracks(albumname);
     `);
+    // Migration: add duration column to existing databases
+    try {
+        db.exec(`ALTER TABLE cached_tracks ADD COLUMN duration INTEGER NOT NULL DEFAULT 0`);
+    } catch {
+        // Column already exists – ignore
+    }
 }
 
 ensureCacheDirs();

@@ -16,11 +16,15 @@ export interface SongMeta {
         id?: number;
     };
     requestedBy: string;
+    /** 歌曲时长 (秒)，来自 QQ Music API 的 interval 字段 */
+    interval?: number;
 }
 
 export interface RoomPlaybackSong extends SongMeta {
     playUrl?: string;
     playQuality?: string | number;
+    /** QQ Music CDN 原始 URL，供 HLS 转码使用 */
+    sourceUrl?: string;
 }
 
 export type Song = SongMeta;

@@ -14,6 +14,9 @@ RUN npm run build
 
 FROM node:20-alpine AS runtime
 
+# Install FFmpeg for HLS transcoding
+RUN apk add --no-cache ffmpeg
+
 WORKDIR /app
 
 ENV NODE_ENV=production

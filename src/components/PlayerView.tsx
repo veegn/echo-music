@@ -23,7 +23,7 @@ interface PlayerViewProps {
   onLoadedMetadata: () => void;
   onPlayPause: () => void;
   onEnded: () => void;
-  onSeek: (nextTime: number) => void;
+
   audioNextRef: React.RefObject<HTMLAudioElement | null>;
 }
 
@@ -43,7 +43,6 @@ export default function PlayerView({
   onLoadedMetadata,
   onPlayPause,
   onEnded,
-  onSeek,
   audioNextRef,
 }: PlayerViewProps) {
   return (
@@ -101,7 +100,6 @@ export default function PlayerView({
                 <ProgressBar 
                   currentTime={localCurrentTime} 
                   duration={duration} 
-                  onSeek={onSeek} 
                 />
 
                 <PlayerControls 

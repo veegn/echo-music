@@ -27,7 +27,7 @@ export default function QueueView({ queue, isHost, onReorder, onRemove }: QueueV
       ) : (
         <div className="space-y-2">
           {queue.map((song, index) => (
-            <div key={song.id} className="flex items-center gap-2 sm:gap-3 p-2 bg-zinc-900/40 hover:bg-zinc-800/60 rounded-xl border border-transparent hover:border-zinc-700/50 transition-all group">
+            <div key={song.id || `q-${index}`} className="flex items-center gap-2 sm:gap-3 p-2 bg-zinc-900/40 hover:bg-zinc-800/60 rounded-xl border border-transparent hover:border-zinc-700/50 transition-all group">
               <div className="w-5 sm:w-6 text-center text-[10px] sm:text-xs text-zinc-500 font-mono">{index + 1}</div>
               <div className="min-w-0 flex-1">
                 <div className="text-[13px] sm:text-sm font-medium text-zinc-100 truncate">{song.songname}</div>

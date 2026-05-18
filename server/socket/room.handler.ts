@@ -1,11 +1,20 @@
 import { Server, Socket } from "socket.io";
 import * as playbackService from "../services/playback.service.js";
+import * as hlsTranscoderService from "../services/hls-transcoder.service.js";
 import * as roomService from "../services/room.service.js";
 import { logInfo, logWarn, logDebug } from "../logger.js";
 import { config } from "../config.js";
 import type { Room } from "../types.js";
 
-const TAG = "SocketHandler";
+const TAG = "RoomHandler";
+
+/** Monotonic message ID generator to avoid Date.now() collisions. */
+let _msgIdCounter = 0;
+function nextMsgId(): number {
+    const now = Date.now();
+    _msgIdCounter = _msgIdCounter >= now ? _msgIdCounter + 1 : now;
+    return _msgIdCounter;
+}
 
 function emitUsersChanged(io: Server, roomId: string, room: Room): void {
     io.to(roomId).emit("users_changed", {
@@ -56,6 +65,29 @@ export function registerSocketHandlers(io: Server): void {
 
             {
                 const room = getRoom()!;
+
+                // Check if HLS transcode needs to be resumed (e.g., after server restart).
+                // Clear stale playUrl BEFORE emitting room_state so client doesn't get 404.
+                const song = room.currentSong;
+                let hlsResume = false;
+                if (song && song.playUrl?.startsWith("/api/hls") && song.sourceUrl) {
+                    if (!hlsTranscoderService.isTranscoding(roomId, song.songmid)) {
+                        logInfo(TAG, "Resuming HLS transcoding after room restore", {
+                            roomId,
+                            songmid: song.songmid,
+                        });
+                        hlsResume = true;
+                        song.playUrl = undefined; // Clear stale URL, will be set when ready
+                        hlsTranscoderService.transcode(roomId, song.songmid, song.sourceUrl, () => {
+                            // Restore the HLS playUrl before broadcasting
+                            if (room.currentSong && room.currentSong.songmid === song.songmid) {
+                                room.currentSong.playUrl = `/api/hls/${roomId}/${song.songmid}/index.m3u8`;
+                            }
+                            playbackService.broadcastRoomState(room, roomId, io);
+                        });
+                    }
+                }
+
                 socket.emit("room_state", roomService.getSafeRoomState(room));
                 socket.to(roomId).emit("users_changed", {
                     users: room.users,
@@ -74,7 +106,6 @@ export function registerSocketHandlers(io: Server): void {
 
             // 重置监听器防止重复绑定（重连场景）
             socket.removeAllListeners("disconnect");
-            socket.removeAllListeners("chat_message");
             socket.removeAllListeners("add_song");
             socket.removeAllListeners("skip_song");
             socket.removeAllListeners("reorder_queue");
@@ -82,7 +113,6 @@ export function registerSocketHandlers(io: Server): void {
             socket.removeAllListeners("set_cookie");
             socket.removeAllListeners("sync_player");
             socket.removeAllListeners("control_playback");
-            socket.removeAllListeners("seek_player");
             socket.removeAllListeners("play_songs");
             socket.removeAllListeners("clear_queue");
             socket.removeAllListeners("delete_room");
@@ -113,19 +143,11 @@ export function registerSocketHandlers(io: Server): void {
                 emitUsersChanged(io, roomId, room);
                 playbackService.appendSystemMessage(room, roomId, io, `${userName} left the room`, true);
 
-            });
-
-            // ─── chat_message ────────────────────────────────────────────
-            socket.on("chat_message", (text: string) => {
-                const room = getRoom();
-                if (!room) return;
-
-                const msg = { id: Date.now(), type: "user" as const, userName, text };
-                room.chat.push(msg);
-                if (room.chat.length > config.room.maxChatHistory) {
-                    room.chat.shift();
+                // Cleanup HLS transcoders if room is empty
+                if (room.users.length === 0) {
+                    hlsTranscoderService.cleanupRoom(roomId);
+                    logInfo(TAG, "HLS transcoders cleaned up for empty room", { roomId });
                 }
-                io.to(roomId).emit("chat_message", msg);
             });
 
             // ─── add_song ────────────────────────────────────────────────
@@ -197,7 +219,7 @@ export function registerSocketHandlers(io: Server): void {
                 logInfo(TAG, "Room cookie updated from socket", { roomId, hasCookie: !!room.hostCookie, qqId: room.hostQQId });
                 const qqIdDisplay = room.hostQQId ? ` (QQ: ${room.hostQQId})` : "";
                 io.to(roomId).emit("chat_message", {
-                    id: Date.now(),
+                    id: nextMsgId(),
                     type: "system",
                     text: cookie
                         ? `Host updated QQMusic VIP cookie${qqIdDisplay}`
@@ -286,20 +308,6 @@ export function registerSocketHandlers(io: Server): void {
                 );
             });
 
-            socket.on("seek_player", ({ currentTime, version }) => {
-                const room = getRoom();
-                if (!room || !room.currentSong) return;
-                if (typeof version === "number" && version < room.syncVersion) return;
-
-                playbackService.applyPlaybackSeek(
-                    room,
-                    roomId,
-                    io,
-                    userName,
-                    socket.id,
-                    currentTime,
-                );
-            });
 
             // ─── play_songs ──────────────────────────────────────────────
             socket.on("play_songs", (songs: any[]) => {

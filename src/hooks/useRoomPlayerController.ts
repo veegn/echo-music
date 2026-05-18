@@ -5,7 +5,7 @@ import { useStore } from '../store';
 const SILENT_AUDIO = 'data:audio/wav;base64,UklGRigAAABXQVZFRm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQQAAAAAAP8A/w==';
 
 export function useRoomPlayerController() {
-  const { room, skipSong, syncPlayer, controlPlayback, seekPlayer, socket } = useStore();
+  const { room, skipSong, syncPlayer, controlPlayback, socket } = useStore();
   const [audioUrl, setAudioUrl] = useState('');
   const [localCurrentTime, setLocalCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -259,9 +259,9 @@ export function useRoomPlayerController() {
   }, [room?.currentSong?.songmid, room?.currentTime, room?.isPlaying, room?.syncVersion, isSyncLeader]);
 
   // Leader autoplay: when a new song starts playing and we are the sync leader,
-  // try to start playback automatically.
+  // try to start playback automatically (only if audioUrl is actually set).
   useEffect(() => {
-    if (audioRef.current && room?.currentSong && isSyncLeader) {
+    if (audioRef.current && room?.currentSong && isSyncLeader && audioUrl) {
       setSongLoading(true);
       playWithActivationTracking()
         .finally(() => {
@@ -270,13 +270,6 @@ export function useRoomPlayerController() {
     }
   }, [audioUrl, isSyncLeader, room?.currentSong?.songmid]);
 
-  const handleSeek = (nextTime: number) => {
-    if (!audioRef.current) return;
-    audioRef.current.currentTime = nextTime;
-    takeoverTimeoutRef.current = Date.now() + 500;
-    seekPlayer(nextTime);
-    updatePositionState();
-  };
 
   const handleSkip = (isAuto: boolean = false) => {
     takeoverTimeoutRef.current = Date.now() + 500;
@@ -400,11 +393,7 @@ export function useRoomPlayerController() {
       navigator.mediaSession.setActionHandler('nexttrack', () => {
         handleSkip(false);
       });
-      navigator.mediaSession.setActionHandler('seekto', (details) => {
-        if (details.seekTime !== undefined) {
-          handleSeek(details.seekTime);
-        }
-      });
+
     }
 
     return () => {
@@ -412,7 +401,6 @@ export function useRoomPlayerController() {
         navigator.mediaSession.setActionHandler('play', null);
         navigator.mediaSession.setActionHandler('pause', null);
         navigator.mediaSession.setActionHandler('nexttrack', null);
-        navigator.mediaSession.setActionHandler('seekto', null);
       }
     };
   }, [room?.currentSong, room?.isPlaying]);
@@ -432,7 +420,7 @@ export function useRoomPlayerController() {
     handlePlayPause,
     handleEnded,
     togglePlay,
-    handleSeek,
+
     handleSkip,
     activateAudio,
   };

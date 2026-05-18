@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
     applyPlaybackControl,
-    applyPlaybackSeek,
+
     appendSystemMessage,
     normalizeIncomingSong,
     playNextSong,
@@ -75,18 +75,19 @@ test("normalizeIncomingSong normalizes common upstream fields", () => {
     assert.equal(song.requestedBy, "Tester");
 });
 
-test("setCurrentSongPlaybackInfo updates current song and broadcasts room state", async () => {
+test("setCurrentSongPlaybackInfo defers HLS broadcast until download ready", async () => {
     const room = createRoom();
     const { io, events } = createMockIo();
 
     const changed = await setCurrentSongPlaybackInfo(room, room.id, io, "mid-1", "https://example.com/song.mp3", "320");
 
     assert.equal(changed, true);
-    assert.equal(room.currentSong?.playUrl, "https://example.com/song.mp3");
-    assert.equal(room.currentSong?.playQuality, "320");
-    assert.equal(events.length, 1);
-    assert.equal(events[0].event, "room_state");
-    assert.equal(events[0].payload.currentSong.playUrl, "https://example.com/song.mp3");
+    // HLS is deferred: playUrl should NOT be set yet (waiting for download)
+    assert.equal(room.currentSong?.playUrl, undefined);
+    // sourceUrl should store the original CDN URL for transcoding
+    assert.equal(room.currentSong?.sourceUrl, "https://example.com/song.mp3");
+    // No broadcast yet - broadcast happens in onReady callback after download
+    assert.equal(events.length, 0);
 });
 
 test("setCurrentSongPlaybackInfo ignores stale song updates", async () => {
@@ -133,19 +134,6 @@ test("applyPlaybackControl promotes leader, updates playback and emits sync", ()
     assert.ok(events.some((event) => event.event === "player_sync"));
 });
 
-test("applyPlaybackSeek updates position and emits sync without changing play state", () => {
-    const room = createRoom({ isPlaying: true, currentTime: 10 });
-    const { io, events } = createMockIo();
-
-    applyPlaybackSeek(room, room.id, io, "Guest", "socket-guest", 88);
-
-    assert.equal(room.currentTime, 88);
-    assert.equal(room.isPlaying, true);
-    assert.ok(!events.some((event) => event.event === "room_state"));
-    const syncEvent = events.find((event) => event.event === "player_sync");
-    assert.ok(syncEvent);
-    assert.ok(syncEvent.payload.currentTime >= 88);
-});
 
 test("playNextSong preserves prewarmed playback url from queue item", async () => {
     const room = createRoom({

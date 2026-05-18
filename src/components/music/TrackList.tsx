@@ -28,9 +28,9 @@ const TrackList: React.FC<TrackListProps> = ({
           一键播放全部
         </button>
       )}
-      {tracks.map((song) => (
+      {tracks.map((song, idx) => (
         <TrackItem 
-          key={song.songmid || song.id} 
+          key={song.songmid || song.id || `track-${idx}`}
           song={song} 
           onAdd={onAddSong} 
         />

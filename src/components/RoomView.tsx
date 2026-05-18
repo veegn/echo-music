@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Users, MessageSquare, Search as SearchIcon, X } from 'lucide-react';
+import { Users, Search as SearchIcon, X } from 'lucide-react';
 import { useStore } from '../store';
-import ChatBox from './ChatBox';
 import Player from './Player';
 import MusicPanel from './MusicPanel';
 import RoomHeader from './RoomHeader';
@@ -12,7 +11,7 @@ export default function RoomView() {
     const { room, leaveRoom, deleteRoom, userName, connectionState, showToast } = useStore();
     const isHost = room?.hostName === userName;
     const [showRightPanel, setShowRightPanel] = useState(false);
-    const [activeMobileTab, setActiveMobileTab] = useState<'none' | 'chat' | 'users' | 'music'>('none');
+    const [activeMobileTab, setActiveMobileTab] = useState<'none' | 'users' | 'music'>('none');
 
     useEffect(() => {
         let wakeLock: any = null;
@@ -86,22 +85,36 @@ export default function RoomView() {
                     <Player isHost={isHost} />
                 </div>
 
-                {/* Desktop Right Sidebar (Collapsible) */}
-                <div 
+                {/* Desktop Online Listeners Sidebar */}
+                <div
                   className={`hidden lg:flex flex-col border-l border-zinc-800 transition-all duration-300 ease-in-out bg-zinc-950/50 backdrop-blur-md overflow-hidden ${showRightPanel ? 'w-80 opacity-100' : 'w-0 opacity-0 pointer-events-none'}`}
                 >
-                    <div className="flex-1 flex flex-col min-h-0">
-                        <div className="shrink-0 p-4 border-b border-zinc-800 flex items-center justify-between bg-zinc-900/50">
-                            <div className="flex items-center gap-2 font-bold text-sm text-zinc-300">
-                                <MessageSquare className="w-4 h-4 text-emerald-400" />
-                                聊天 & 听众
-                            </div>
+                    <div className="flex-1 flex flex-col min-h-0 overflow-y-auto p-4">
+                        <div className="shrink-0 flex items-center justify-between mb-4">
+                            <h3 className="text-lg font-bold flex items-center gap-2">
+                                <Users className="w-5 h-5 text-emerald-400" />
+                                在线听众
+                                <span className="text-sm font-normal text-zinc-500 ml-1">({room?.users.length || 0})</span>
+                            </h3>
                             <button onClick={() => setShowRightPanel(false)} className="p-1.5 hover:bg-zinc-800 rounded-lg text-zinc-500 hover:text-zinc-300 transition-colors">
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
-                        <div className="flex-1 overflow-hidden">
-                            <ChatBox />
+                        <div className="space-y-2">
+                            {room?.users.map((member) => (
+                                <div key={member.id} className="flex items-center gap-3 p-3 bg-zinc-900/50 rounded-2xl border border-zinc-800/50">
+                                    <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500/20 to-teal-500/20 flex items-center justify-center text-emerald-400 font-bold border border-emerald-500/20 shrink-0">
+                                        {member.name.charAt(0).toUpperCase()}
+                                    </div>
+                                    <div className="flex flex-col min-w-0">
+                                        <span className="text-sm font-semibold truncate">{member.name}</span>
+                                        {member.name === room.hostName && <span className="text-[10px] text-emerald-500 font-bold uppercase tracking-wider">Host</span>}
+                                    </div>
+                                </div>
+                            ))}
+                            {(!room?.users || room.users.length === 0) && (
+                                <p className="text-sm text-zinc-500 text-center py-4">暂无听众</p>
+                            )}
                         </div>
                     </div>
                 </div>
@@ -111,9 +124,9 @@ export default function RoomView() {
                     <button
                         onClick={() => setShowRightPanel(true)}
                         className="hidden lg:flex absolute right-6 top-6 z-30 p-3 rounded-2xl bg-zinc-900/80 hover:bg-emerald-500/20 text-zinc-400 hover:text-emerald-400 border border-zinc-800 hover:border-emerald-500/30 transition-all shadow-2xl backdrop-blur-xl group"
-                        title="打开侧边栏"
+                        title="查看在线听众"
                     >
-                        <MessageSquare className="w-5 h-5 group-hover:scale-110 transition-transform" />
+                        <Users className="w-5 h-5 group-hover:scale-110 transition-transform" />
                     </button>
                 )}
 
@@ -159,26 +172,6 @@ export default function RoomView() {
                 </AnimatePresence>
 
                 <AnimatePresence>
-                    {activeMobileTab === 'chat' && (
-                        <motion.div
-                            initial={{ x: '100%' }}
-                            animate={{ x: 0 }}
-                            exit={{ x: '100%' }}
-                            transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-                            className="lg:hidden absolute inset-0 z-[50] flex flex-col bg-zinc-950"
-                        >
-                            <div className="shrink-0 h-14 flex items-center justify-between px-4 border-b border-zinc-800 bg-zinc-900/50">
-                                <span className="font-bold">实时聊天</span>
-                                <button onClick={() => setActiveMobileTab('none')} className="p-2"><X className="w-6 h-6" /></button>
-                            </div>
-                            <div className="flex-1 overflow-hidden">
-                                <ChatBox />
-                            </div>
-                        </motion.div>
-                    )}
-                </AnimatePresence>
-
-                <AnimatePresence>
                   {activeMobileTab === 'users' && (
                     <motion.div
                       initial={{ y: '100%' }}
@@ -212,11 +205,10 @@ export default function RoomView() {
                 </AnimatePresence>
             </main>
 
-            <MobileNav 
-                activeTab={activeMobileTab} 
-                onTabChange={setActiveMobileTab} 
-                unreadCount={0} 
-                memberCount={room?.users.length || 0} 
+            <MobileNav
+                activeTab={activeMobileTab}
+                onTabChange={setActiveMobileTab}
+                memberCount={room?.users.length || 0}
             />
         </div>
     );

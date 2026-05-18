@@ -16,7 +16,6 @@ interface AppState {
   joinRoom: (roomId: string, password?: string) => Promise<void>;
   leaveRoom: () => void;
   deleteRoom: () => Promise<void>;
-  sendMessage: (text: string) => void;
   addSong: (song: any) => void;
   skipSong: (isAuto?: boolean) => void;
   reorderQueue: (oldIndex: number, newIndex: number) => void;
@@ -24,7 +23,7 @@ interface AppState {
   setCookie: (cookie: string) => Promise<void>;
   syncPlayer: (currentTime: number, isPlaying: boolean) => void;
   controlPlayback: (currentTime: number, isPlaying: boolean) => void;
-  seekPlayer: (currentTime: number) => void;
+
   playSongs: (songs: any[]) => void;
   clearQueue: () => void;
   fetchRooms: () => Promise<any[]>;
@@ -105,12 +104,6 @@ export const useStore = create<AppState>((set, get) => ({
         });
       });
 
-      socket.on('chat_message', (msg: ChatMessage) => {
-        set((state) => {
-          if (state.chat.some((item) => item.id === msg.id)) return state;
-          return { chat: [...state.chat, msg] };
-        });
-      });
 
       socket.on('player_sync', ({
         currentTime,
@@ -202,9 +195,6 @@ export const useStore = create<AppState>((set, get) => ({
       });
     });
   },
-  sendMessage: (text) => {
-    get().socket?.emit('chat_message', text);
-  },
   addSong: (song) => {
     get().socket?.emit('add_song', song);
   },
@@ -260,16 +250,7 @@ export const useStore = create<AppState>((set, get) => ({
       return state;
     });
   },
-  seekPlayer: (currentTime) => {
-    const room = get().room;
-    get().socket?.emit('seek_player', { currentTime, version: room?.syncVersion ?? 0 });
-    set((state) => {
-      if (state.room) {
-        return { room: { ...state.room, currentTime } };
-      }
-      return state;
-    });
-  },
+
   playSongs: (songs) => {
     get().socket?.emit('play_songs', songs);
   },

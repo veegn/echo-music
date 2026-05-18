@@ -7,6 +7,7 @@ import { Server } from "socket.io";
 import { logError, logInfo } from "./logger.js";
 import createOfflineLibraryRouter from "./routes/offline-library.routes.js";
 import createQQMusicRouter from "./routes/qqmusic.routes.js";
+import createHlsRouter from "./routes/hls.routes.js";
 import roomRoutes from "./routes/room.routes.js";
 import * as musicCacheService from "./services/music-cache.service.js";
 import { registerSocketHandlers } from "./socket/room.handler.js";
@@ -89,6 +90,7 @@ app.use(express.json());
 app.use("/api/rooms", roomRoutes);
 app.use("/api/qqmusic", createQQMusicRouter(io));
 app.use("/api/offline-library", createOfflineLibraryRouter());
+app.use("/api/hls", createHlsRouter());
 
 registerSocketHandlers(io);
 

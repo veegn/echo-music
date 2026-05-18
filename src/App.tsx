@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Music, Lock, Users, Plus, Edit2, Library } from 'lucide-react';
+import { Music, Lock, Users, Plus, Edit2, Library, Podcast, Copy, Check } from 'lucide-react';
 import { useStore } from './store';
 import OfflineLibrary from './components/OfflineLibrary';
 import RoomView from './components/RoomView';
@@ -8,7 +8,6 @@ import WelcomeDialog from './components/dialogs/WelcomeDialog';
 import CreateRoomDialog from './components/dialogs/CreateRoomDialog';
 import JoinRoomDialog from './components/dialogs/JoinRoomDialog';
 import GlobalToast from './components/notifications/GlobalToast';
-import SystemNotificationBubbles from './components/notifications/SystemNotificationBubbles';
 
 const LobbyHeader: React.FC<{
   userName: string;
@@ -112,6 +111,10 @@ const RoomCard: React.FC<{
   </motion.div>
 );
 
+/** Detect iOS for Podcast guidance */
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
 export default function App() {
   const { room, userName, joinRoom, fetchRooms, showToast } = useStore();
   const [rooms, setRooms] = useState<any[]>([]);
@@ -120,6 +123,7 @@ export default function App() {
   const [showCreateRoom, setShowCreateRoom] = useState(false);
   const [targetJoinRoom, setTargetJoinRoom] = useState<any>(null);
   const [showOfflineLibrary, setShowOfflineLibrary] = useState(false);
+  const [podcastCopied, setPodcastCopied] = useState(false);
 
   useEffect(() => {
     if (!userName) {
@@ -128,21 +132,52 @@ export default function App() {
   }, [userName]);
 
   useEffect(() => {
+    // 只在未进入房间时（大厅态）轮询房间列表
+    if (room) {
+      return;
+    }
+
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let paused = false;
+
     const loadRooms = async () => {
       try {
         const data = await fetchRooms();
         setRooms(data);
       } catch {
-        showToast('获取房间列表失败', 'error');
+        // silently ignore
       } finally {
         setLoading(false);
       }
     };
 
-    loadRooms();
-    const timer = setInterval(loadRooms, 5000);
-    return () => clearInterval(timer);
-  }, [fetchRooms, showToast]);
+    const startPolling = () => {
+      if (timer) clearInterval(timer);
+      paused = false;
+      loadRooms();
+      timer = setInterval(loadRooms, 30_000);
+    };
+
+    const stopPolling = () => {
+      if (timer) { clearInterval(timer); timer = null; }
+      paused = true;
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && paused) {
+        startPolling();
+      } else if (document.visibilityState === 'hidden') {
+        stopPolling();
+      }
+    };
+
+    startPolling();
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      stopPolling();
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [room, fetchRooms, showToast]);
 
   const handleJoinRoom = async (roomToJoin: any) => {
     if (!userName) {
@@ -168,7 +203,6 @@ export default function App() {
       <>
         <RoomView />
         <GlobalToast />
-        <SystemNotificationBubbles />
       </>
     );
   }
@@ -184,6 +218,41 @@ export default function App() {
         />
 
         <main>
+          {/* Podcast guide for iOS users */}
+          {isIOS && (
+            <div className="mb-8 p-4 sm:p-6 rounded-3xl bg-gradient-to-r from-purple-500/10 to-emerald-500/10 border border-purple-500/20 shadow-lg">
+              <div className="flex items-start gap-4">
+                <div className="w-10 h-10 rounded-xl bg-purple-500/20 flex items-center justify-center shrink-0">
+                  <Podcast className="w-5 h-5 text-purple-400" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="font-bold text-purple-300 mb-1">iOS 后台播放支持</h3>
+                  <p className="text-sm text-zinc-400 mb-3">
+                    Safari 网页播放在后台会受限。将离线曲库订阅到 Apple Podcasts 即可实现后台持续播放、锁屏控制和 CarPlay 支持。
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 text-xs bg-zinc-950/80 text-zinc-300 px-3 py-2 rounded-xl border border-zinc-700/50 truncate font-mono select-all">
+                      {window.location.origin}/api/offline-library/podcast.xml
+                    </code>
+                    <button
+                      onClick={() => {
+                        navigator.clipboard.writeText(`${window.location.origin}/api/offline-library/podcast.xml`);
+                        setPodcastCopied(true);
+                        setTimeout(() => setPodcastCopied(false), 2000);
+                      }}
+                      className="shrink-0 p-2 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 transition-colors"
+                    >
+                      {podcastCopied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  <p className="text-xs text-zinc-600 mt-2">
+                    在 Apple Podcasts App 中 → 资料库 → 添加节目（通过URL）→ 粘贴以上链接
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-between mb-8">
             <div className="flex items-center gap-3">
               <div className="w-2 h-8 bg-emerald-500 rounded-full shadow-[0_0_15px_rgba(16,185,129,0.5)]" />
@@ -251,7 +320,6 @@ export default function App() {
         <OfflineLibrary isOpen={showOfflineLibrary} onClose={() => setShowOfflineLibrary(false)} />
       )}
       <GlobalToast />
-      <SystemNotificationBubbles />
     </div>
   );
 }
