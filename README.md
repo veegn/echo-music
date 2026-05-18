@@ -1,65 +1,80 @@
 # Echo Music
 
-Echo Music 是一个多人实时同步听歌房间应用，前端基于 React + Vite，后端基于 Express + Socket.IO，并集成 QQ 音乐相关能力。
+多人实时同步听歌房间应用。**React 19 + Vite 前端**，**Express 5 + Socket.IO 后端**，集成 QQ 音乐 API，支持 **HLS 实时推流**播放和离线曲库。
 
 ## 功能概览
 
-- 多人房间与实时状态同步
-- 点歌队列、自动播放下一首
-- QQ 音乐搜索、歌单、电台、歌词、播放链接
-- 房主 Cookie 绑定与房间级鉴权
-- `qq-music-api` 子项目独立维护、独立测试
+- **多人房间** — 创建/加入房间，实时状态同步（播放进度、播放状态）
+- **HLS 音频推流** — 服务端 FFmpeg 实时转码为 HLS (AAC 256k)，客户端 hls.js 播放
+- **QQ 音乐集成** — 搜索、歌单、电台、歌词解析、播放链接获取
+- **离线曲库** — 在线播放自动缓存音轨到本地，支持离线浏览和 HLS 播放
+- **Apple Podcasts** — 离线曲库自动生成 Podcast RSS Feed，支持 iOS 后台播放
+- **iOS 引导** — iOS 设备首页展示 Podcast 订阅引导
+- **房主 Cookie** — 绑定 QQ 音乐 VIP Cookie，解锁高音质音源
+- **降级兼容** — `HLS_ENABLED=false` 可回退到原生 `<audio>` 直链播放
 
 ## 项目结构
 
 ```text
 echo-music/
-├─ server/                     # 主服务端代码
-│  ├─ routes/                  # HTTP 路由
-│  ├─ services/                # 业务服务
-│  └─ socket/                  # Socket 事件处理
+├─ server/
+│  ├─ routes/               # HTTP 路由 (room, qqmusic, offline-library, hls)
+│  ├─ services/             # 业务服务 (playback, hls-transcoder, music-cache, podcast-feed)
+│  ├─ socket/               # Socket.IO 事件处理
+│  ├─ tests/                # 服务端单元测试
+│  └─ hls-config.ts         # HLS 转码配置
 ├─ packages/
-│  └─ qq-music-api/            # 独立 workspace 子项目，负责 QQ 音乐 API 适配
-├─ src/                        # 前端代码
-├─ scripts/                    # 项目级脚本
+│  └─ qq-music-api/         # QQ 音乐 API 封装 (独立 workspace)
+├─ src/
+│  ├─ hooks/                # React Hooks (useRoomPlayerController, useRoomHlsController, useHlsPlayer)
+│  ├─ components/           # UI 组件 (Player, MusicPanel, OfflineLibrary, RoomView)
+│  └─ store.ts              # Zustand 全局状态
+├─ scripts/                 # 集成测试脚本 (integration-test, hls-integration-test)
+├─ .github/workflows/       # CI/CD (ci.yml, docker-image.yml)
 ├─ Dockerfile
 └─ package.json
 ```
 
-## Workspace 说明
+## HLS 推流架构
 
-仓库采用 workspace 方式管理：
+```
+QQ Music CDN (FLAC) → axios 下载 → FFmpeg (AAC 256k → HLS segments)
+                                                 ↓
+客户端 hls.js ← MSE buffer ← index.m3u8 + stream_*.ts ← /api/hls/:roomId/:songmid/
+```
 
-- 根项目 `echo-music` 负责前端、主服务端和整体运行脚本
-- 子项目 [packages/qq-music-api](/D:/dev/echo-music/packages/qq-music-api) 负责 QQ 音乐 API 封装、测试和构建
-- 根项目通过本地 workspace 依赖使用 `qq-music-api`
+关键特性：
+- 实时转码，输出到 `os.tmpdir()/echo-hls/`，播放结束后自动清理
+- 下载完成才广播 playUrl，避免客户端 404
+- seek 时销毁旧 FFmpeg 并用 `-ss` 重启
+- 离线曲库同样走 HLS 推流（从本地缓存文件转码）
+
+## 环境要求
+
+- Node.js 22+
+- npm 10+
+- **FFmpeg**（服务端转码必需）
 
 ## 本地开发
 
-### 环境要求
-
-- Node.js 20+
-- npm 10+
-
-### 安装依赖
-
 ```bash
 npm install
+npm run dev         # http://localhost:3000
 ```
 
-### 启动开发环境
+## 环境变量
 
-```bash
-npm run dev
-```
+| 变量 | 默认值 | 说明 |
+|------|--------|------|
+| `PORT` | `3000` | 服务端口 |
+| `NODE_ENV` | `development` | 运行模式 |
+| `HLS_ENABLED` | `true` | 是否启用 HLS 推流 |
+| `HLS_AUDIO_BITRATE` | `256k` | AAC 编码比特率 (`128k`/`192k`/`256k`/`320k`) |
+| `HLS_OUTPUT_DIR` | `os.tmpdir()/echo-hls` | HLS segment 临时目录 |
+| `FFMPEG_PATH` | `ffmpeg` | FFmpeg 可执行文件路径 |
+| `ECHO_MUSIC_STORAGE_DIR` | `server/storage` | 房间持久化和缓存存储目录 |
 
-默认访问地址：
-
-- `http://localhost:3000`
-
-## Docker 一键部署
-
-推荐直接使用预构建镜像：
+## Docker 部署
 
 ```bash
 docker pull ghcr.io/veegn/echo-music:latest
@@ -70,11 +85,7 @@ docker run -d \
   ghcr.io/veegn/echo-music:latest
 ```
 
-启动后访问：
-
-- `http://localhost:3000`
-
-### Docker Compose 示例
+### Docker Compose
 
 ```yaml
 services:
@@ -91,64 +102,54 @@ volumes:
   echo-music-data:
 ```
 
-### 持久化说明
+### 持久化
 
-房间信息默认写入容器内的 `/app/server/storage`。  
-如果需要保留房间和 Cookie 元数据，请挂载该目录。
+- 房间和 Cookie 数据：`/app/server/storage/rooms/`
+- 离线曲库音频文件：`/app/server/storage/music-cache/audio/`
+- SQLite 索引：`/app/server/storage/music-cache/index.sqlite`
 
 ## 常用命令
 
-### 根项目
-
 ```bash
-npm run dev
-npm run build
-npm run lint
-npm run lint:all
-npm run test
-npm run test:qqmusic-api
-npm run test:qqmusic-api:replay
-npm run test:integration
-npm run test:integration:qqmusic
-npm run test:integration:qqmusic:real
-npm run record:qqmusic-api:fixtures
+npm run dev                          # 开发模式启动
+npm run build                        # 构建前端
+npm run start                        # 生产模式启动
+npm run lint                         # TypeScript 类型检查
+npm run test:server                  # 服务端单元测试
+npm run test:integration             # 通用集成测试
+npm run test:integration:hls         # HLS 推流集成测试
+npm run test:integration:qqmusic     # QQ Music API 集成测试
+npm run test                          # 全部测试
 ```
 
-### `packages/qq-music-api`
+## 测试体系
 
-```bash
-cd packages/qq-music-api
-npm run lint
-npm run test
-npm run test:unit
-npm run test:integration
-npm run test:replay
-npm run record:fixtures
+| 层级 | 命令 | 说明 |
+|------|------|------|
+| 服务端单元测试 | `test:server` | 播放控制、HLS 转码器、缓存服务 |
+| 通用集成测试 | `test:integration` | 房间创建/加入、播放同步、socket 事件 |
+| HLS 集成测试 | `test:integration:hls` | 下载→转码→m3u8→TS→skip→清理，使用真实 QQ Music Cookie |
+| QQ Music 集成测试 | `test:integration:qqmusic` | API 调用验证、Cookie 持久化 |
+
+## CI / CD
+
+- **CI** (`ci.yml`): `master` / `release` 分支触发，运行类型检查 + 构建
+- **Docker Image** (`docker-image.yml`): push 到 `master` / `release` 自动构建镜像并推送到 ghcr.io
+  - `master` → tags: `latest`, `{sha}`, `v{version}`, `v{major.minor}`
+  - `release` → tags: `{sha}`, `v{release-tag}`, `{release-tag%.*}`, `release`（从 `release/*` git tag 提取版本号）
+  - 支持 `workflow_dispatch` 手动触发并指定自定义 tag
+
+## Apple Podcasts 订阅
+
+离线曲库缓存歌曲后，iOS 用户可通过 Podcasts App 订阅实现后台持续播放：
+
+```
+http://{host}/api/offline-library/podcast.xml
 ```
 
-## 测试说明
+在 Apple Podcasts → 资料库 → 添加节目（通过URL）粘贴即可。
+iOS 设备访问首页时会自动显示引导卡片。
 
-项目当前测试分为三层：
+## 子项目说明
 
-- 单元测试：参数校验、路由映射、响应归一化
-- 录制回放测试：优先覆盖公开 QQ 音乐接口，避免测试直接依赖实时外网
-- 真实 Cookie 冒烟测试：覆盖需要登录态的业务接口
-
-真实 Cookie 冒烟依赖以下环境变量：
-
-- `QQMUSIC_REAL_COOKIE`
-- `QQMUSIC_REAL_UIN`
-
-录制回放测试使用的夹具位于：
-
-- [packages/qq-music-api/tests/cassettes](/D:/dev/echo-music/packages/qq-music-api/tests/cassettes)
-
-## 子项目边界
-
-[packages/qq-music-api](/D:/dev/echo-music/packages/qq-music-api) 的职责：
-
-- 提供统一的 `QQMusicApi.api(...)` 调用入口
-- 维护 `musicu.fcg`、歌手、歌单、搜索、排行榜、电台等适配逻辑
-- 管理自身的测试、TypeScript 配置和录制回放夹具
-
-主项目应通过包入口或服务层调用它，不建议把主业务逻辑继续直接塞进该目录。
+`packages/qq-music-api` 独立维护 QQ 音乐 API 适配层，包含搜索、歌单、电台、歌词等完整测试和录制回放夹具。主项目通过 workspace 引用，不直接修改其内部逻辑。
