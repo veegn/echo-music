@@ -6,6 +6,7 @@ type OfflineTrack = {
   singer: string;
   albumname: string;
   audioSize: number;
+  audioQuality: string;
   coverUrl: string;
 };
 
@@ -64,6 +65,9 @@ const OfflineTrackItem: React.FC<OfflineTrackItemProps> = ({
             <div className="mt-0.5 truncate text-[12px] text-md-on-surface-variant opacity-80">{track.albumname}</div>
           </div>
           <div className="shrink-0 text-right pr-2">
+            <div className="mb-1 inline-flex rounded-full bg-md-primary/10 px-2.5 py-1 text-[11px] font-semibold text-md-primary">
+              {track.audioQuality || "未知音质"}
+            </div>
             <div className="text-[13px] font-medium text-md-on-surface-variant">{formatSize(track.audioSize)}</div>
           </div>
         </div>

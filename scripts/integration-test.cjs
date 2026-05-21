@@ -211,7 +211,25 @@ async function main() {
     assert(playingStatus.body.currentSong?.songmid === songmid, 'status should expose current song after play');
 
     const otherClientStatus = await requestJson(baseUrl, '/api/player/status', { headers: clientBHeaders });
-    assert(otherClientStatus.body.currentSong === null, 'other client should not inherit current song');
+    assert(otherClientStatus.body.currentSong?.songmid === songmid, 'other client should preview room current song');
+    assert(otherClientStatus.body.previewOnly === true, 'other client should only preview before local play');
+    assert(otherClientStatus.body.playing === false, 'other client should not auto-play room current song');
+
+    const heartbeatA = await requestJson(baseUrl, '/api/player/heartbeat', {
+      method: 'POST',
+      headers: { ...clientAHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ listening: true, previewOnly: false }),
+    });
+    assert(heartbeatA.status === 200, 'heartbeat should return 200');
+
+    const heartbeatB = await requestJson(baseUrl, '/api/player/heartbeat', {
+      method: 'POST',
+      headers: { ...clientBHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ listening: false, previewOnly: true }),
+    });
+    assert(heartbeatB.body.presence?.online === 2, 'presence should count both clients online');
+    assert(heartbeatB.body.presence?.listening === 1, 'presence should count one listening client');
+    assert(heartbeatB.body.presence?.previewing === 1, 'presence should count one previewing client');
 
     const skip = await requestJson(baseUrl, '/api/player/skip', {
       method: 'POST',
@@ -239,7 +257,8 @@ async function main() {
         initialStatus: initialStatus.status,
         badPlayStatus: badPlay.status,
         playUrl: play.body.playUrl,
-        otherClientIsolated: otherClientStatus.body.currentSong === null,
+        otherClientPreviewOnly: otherClientStatus.body.previewOnly === true,
+        presence: heartbeatB.body.presence,
         ownSkipStatus: ownSkip.status,
       },
       offlineLibrary: {

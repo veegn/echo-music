@@ -25,6 +25,10 @@ export interface RoomPlaybackSong extends SongMeta {
     playQuality?: string | number;
     /** QQ Music CDN URL 或本地缓存 URL，供缓存和播放状态展示使用 */
     sourceUrl?: string;
+    /** Room-wide track sequence used for multi-client synchronization */
+    roomSeq?: number;
+    /** Server timestamp in ms when the room track started */
+    roomStartedAt?: number;
 }
 
 export type Song = SongMeta;

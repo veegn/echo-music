@@ -6,8 +6,8 @@ import { logError } from "../logger.js";
 
 const TAG = "OfflineLibraryRoutes";
 
-function streamFile(res: any, filePath: string, inline = true) {
-    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+function streamFile(res: any, filePath: string, inline = true, cacheControl = "public, max-age=31536000, immutable") {
+    res.setHeader("Cache-Control", cacheControl);
     res.setHeader("Content-Disposition", `${inline ? "inline" : "attachment"}; filename="${path.basename(filePath)}"`);
     res.sendFile(filePath, (err: any) => {
         if (err && err.code !== "ECONNABORTED" && err.code !== "EPIPE" && !res.headersSent) {
@@ -18,7 +18,7 @@ function streamFile(res: any, filePath: string, inline = true) {
 
 function sendFallbackCover(res: Response) {
     res.setHeader("Content-Type", "image/svg+xml; charset=utf-8");
-    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.setHeader("Cache-Control", "no-store");
     res.send(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300">
 <rect width="300" height="300" fill="#1f2937"/>
 <circle cx="150" cy="130" r="58" fill="#10b981" opacity=".45"/>
@@ -83,7 +83,7 @@ export default function createOfflineLibraryRouter(): Router {
             String(req.query.albummid || ""),
         );
         if (!filePath) return sendFallbackCover(res);
-        streamFile(res, filePath);
+        streamFile(res, filePath, true, "public, max-age=300, must-revalidate");
     }));
 
     router.get("/lyrics/:songmid", asyncHandler(async (req, res) => {
@@ -111,6 +111,22 @@ export default function createOfflineLibraryRouter(): Router {
         const job = musicCacheService.enqueueDeleteTracks(songmids);
         if (!job) return res.status(404).json({ error: "Cached tracks not found" });
         return res.status(202).json({ success: true, job });
+    }));
+
+    router.post("/refresh", asyncHandler(async (req, res) => {
+        const job = musicCacheService.enqueueRefreshLibrary();
+        return res.status(202).json({ success: true, job });
+    }));
+
+    router.get("/settings", asyncHandler(async (req, res) => {
+        const maxCacheSize = musicCacheService.getCacheLimit();
+        return res.json({ maxCacheSize });
+    }));
+
+    router.post("/settings", asyncHandler(async (req, res) => {
+        const maxCacheSize = Number(req.body?.maxCacheSize ?? 0);
+        musicCacheService.setCacheLimit(maxCacheSize);
+        return res.json({ success: true, maxCacheSize });
     }));
 
     // ── Apple Podcasts RSS Feed ──────────────────────────────────────────

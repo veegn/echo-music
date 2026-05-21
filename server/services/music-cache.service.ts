@@ -17,6 +17,8 @@ const AUDIO_DIR = path.join(CACHE_ROOT, "audio");
 const COVER_DIR = path.join(CACHE_ROOT, "cover");
 const LYRIC_DIR = path.join(CACHE_ROOT, "lyric");
 const DB_FILE = path.join(CACHE_ROOT, "index.sqlite");
+const LOCAL_CACHE_AUDIO_SOURCE_PREFIX = "local-cache://";
+const AUDIO_FILE_EXTENSIONS = new Set([".mp3", ".m4a", ".aac", ".flac", ".ape", ".wav", ".ogg"]);
 
 export interface CachedTrackRecord {
     songmid: string;
@@ -47,6 +49,7 @@ export interface CachedTrackStats {
     cacheWritesPaused: boolean;
     cacheWriteError: string;
     cacheWriteUpdatedAt: string;
+    cacheLimit: number;
 }
 
 export interface CachedTrackQueryResult {
@@ -59,7 +62,7 @@ export interface CachedTrackQueryResult {
 export interface CacheJobInfo {
     id: string;
     songmid: string;
-    type: "cache" | "recache" | "delete" | "deleteMany";
+    type: "cache" | "recache" | "delete" | "deleteMany" | "refreshLibrary";
     status: "pending" | "running" | "succeeded" | "failed";
     error?: string;
     updatedAt: string;
@@ -223,6 +226,80 @@ function normalizeTrackTextFields(song: Song, existing?: CachedTrackRecord | nul
     };
 }
 
+function pickSongInfoTrack(payload: any): any | null {
+    return (
+        payload?.data?.songinfo?.data?.track_info ||
+        payload?.data?.songinfo?.track_info ||
+        payload?.data?.track_info ||
+        payload?.songinfo?.data?.track_info ||
+        payload?.songinfo?.track_info ||
+        payload?.track_info ||
+        payload?.response?.songinfo?.data?.track_info ||
+        payload?.data?.response?.songinfo?.data?.track_info ||
+        payload?.response?.data?.songinfo?.data?.track_info ||
+        null
+    );
+}
+
+function songFromTrackInfo(trackInfo: any, fallback: CachedTrackRecord): Song {
+    const album = trackInfo?.album || {};
+    const albumMid = formatTextField(
+        album.mid || album.pmid || trackInfo?.albummid || fallback.albummid,
+        fallback.albummid || "",
+    );
+    const albumName = formatTextField(
+        album.name || album.title || trackInfo?.albumname || fallback.albumname,
+        fallback.albumname || "Unknown Album",
+    );
+
+    return {
+        id: formatTextField(trackInfo?.id || trackInfo?.mid || fallback.songmid, fallback.songmid),
+        songmid: formatTextField(trackInfo?.mid || trackInfo?.songmid || fallback.songmid, fallback.songmid),
+        songname: formatTextField(trackInfo?.name || trackInfo?.title || fallback.songname, fallback.songname || "Unknown Song"),
+        singer: formatTextField(trackInfo?.singer || fallback.singer, fallback.singer || "Unknown Artist"),
+        albumname: albumName,
+        albummid: albumMid,
+        album: {
+            mid: albumMid,
+            pmid: formatTextField(album.pmid || albumMid, albumMid),
+            id: Number(album.id || 0) || undefined,
+        },
+        requestedBy: fallback.requestedBy || "LocalCache",
+        interval: Number(trackInfo?.interval || fallback.duration || 0) || undefined,
+    };
+}
+
+function fallbackSongFromRecord(record: CachedTrackRecord): Song {
+    return {
+        id: record.songmid,
+        songmid: record.songmid,
+        songname: record.songname || "Unknown Song",
+        singer: record.singer || "Unknown Artist",
+        albumname: record.albumname || "Unknown Album",
+        albummid: record.albummid || "",
+        album: { mid: record.albummid || "" },
+        requestedBy: record.requestedBy || "LocalCache",
+        interval: Number(record.duration || 0) || undefined,
+    };
+}
+
+async function resolveFreshSongMetadata(record: CachedTrackRecord): Promise<Song> {
+    try {
+        const payload = await qqMusicService.getSongInfo(record.songmid);
+        const trackInfo = pickSongInfoTrack(payload);
+        if (trackInfo) {
+            return songFromTrackInfo(trackInfo, record);
+        }
+        logWarn(TAG, "Song info payload did not contain track_info", { songmid: record.songmid });
+    } catch (error) {
+        logWarn(TAG, "Failed to resolve fresh song metadata", {
+            songmid: record.songmid,
+            message: (error as Error)?.message,
+        });
+    }
+    return fallbackSongFromRecord(record);
+}
+
 function getCoverSourceUrl(song: Pick<Song, "albummid" | "album">): string {
     return getCoverSourceUrlByAlbumMid(song.albummid || song.album?.mid || "");
 }
@@ -233,12 +310,38 @@ function getCoverSourceUrlByAlbumMid(albumMid: string): string {
         : "";
 }
 
+function getFileVersion(filePath: string): string {
+    if (!fileExists(filePath)) return "";
+    try {
+        return String(Math.floor(fs.statSync(filePath).mtimeMs));
+    } catch {
+        return "";
+    }
+}
+
+function inferAudioQuality(record: CachedTrackRecord): string {
+    const ext = path.extname(record.audioLocalPath || record.audioSourceUrl || "").toLowerCase();
+    const source = record.audioSourceUrl || "";
+
+    if (ext === ".flac" || source.includes("/F000") || source.includes("F000")) return "FLAC 无损";
+    if (ext === ".ape" || source.includes("/A000") || source.includes("A000")) return "APE 无损";
+    if (source.includes("/M800") || source.includes("M800")) return "MP3 320k";
+    if (source.includes("/M500") || source.includes("M500")) return "MP3 128k";
+    if (ext === ".mp3") return "MP3";
+    if (ext === ".m4a" || ext === ".aac") return "AAC";
+    if (ext === ".wav") return "WAV";
+    if (ext === ".ogg") return "OGG";
+    return "未知音质";
+}
+
 function toPublicRecord(record: CachedTrackRecord) {
+    const coverVersion = getFileVersion(record.coverLocalPath);
     return {
         ...record,
         audioUrl: `/api/offline-library/audio/${encodeURIComponent(record.songmid)}`,
+        audioQuality: inferAudioQuality(record),
         coverUrl: record.coverLocalPath
-            ? `/api/offline-library/cover/${encodeURIComponent(record.songmid)}`
+            ? `/api/offline-library/cover/${encodeURIComponent(record.songmid)}${coverVersion ? `?v=${coverVersion}` : ""}`
             : record.coverSourceUrl,
     };
 }
@@ -287,31 +390,31 @@ function updateJob(jobId: string, patch: Partial<CacheJobInfo>): CacheJobInfo | 
     return next;
 }
 
-function rowToRecord(row: any[]): CachedTrackRecord {
+function rowToRecord(row: any): CachedTrackRecord {
     return {
-        songmid: String(row[0] || ""),
-        songname: String(row[1] || ""),
-        singer: String(row[2] || ""),
-        albumname: String(row[3] || ""),
-        albummid: String(row[4] || ""),
-        intro: String(row[5] || ""),
-        audioSourceUrl: String(row[6] || ""),
-        audioLocalPath: String(row[7] || ""),
-        audioSize: Number(row[8] || 0),
-        duration: Number(row[9] || 0),
-        coverSourceUrl: String(row[10] || ""),
-        coverLocalPath: String(row[11] || ""),
-        requestedBy: String(row[12] || ""),
-        cachedAt: String(row[13] || ""),
-        lastPlayedAt: String(row[14] || ""),
+        songmid: String(row.songmid || ""),
+        songname: String(row.songname || ""),
+        singer: String(row.singer || ""),
+        albumname: String(row.albumname || ""),
+        albummid: String(row.albummid || ""),
+        intro: String(row.intro || ""),
+        audioSourceUrl: String(row.audio_source_url || ""),
+        audioLocalPath: String(row.audio_local_path || ""),
+        audioSize: Number(row.audio_size || 0),
+        duration: Number(row.duration || 0),
+        coverSourceUrl: String(row.cover_source_url || ""),
+        coverLocalPath: String(row.cover_local_path || ""),
+        requestedBy: String(row.requested_by || ""),
+        cachedAt: String(row.cached_at || ""),
+        lastPlayedAt: String(row.last_played_at || ""),
     };
 }
 
 function queryRows(sql: string, params: unknown[] = []): CachedTrackRecord[] {
     try {
-        const stmt = db.prepare(sql).raw(true);
+        const stmt = db.prepare(sql);
         const result = Array.isArray(params) ? stmt.all(...params) : stmt.all(params);
-        return (result as any[][]).map(rowToRecord);
+        return (result as any[]).map(rowToRecord);
     } catch (error) {
         logError(TAG, "Failed to query cached tracks", error, { sql });
         return [];
@@ -320,6 +423,24 @@ function queryRows(sql: string, params: unknown[] = []): CachedTrackRecord[] {
 
 function getOne(sql: string, params: unknown[] = []): CachedTrackRecord | null {
     return queryRows(sql, params)[0] || null;
+}
+
+function updateCoverFields(songmid: string, coverSourceUrl: string, coverLocalPath: string): void {
+    if (!songmid || !coverLocalPath) return;
+    try {
+        db.prepare(
+            `UPDATE cached_tracks
+             SET cover_source_url = ?,
+                 cover_local_path = ?
+             WHERE songmid = ?`,
+        ).run(coverSourceUrl, coverLocalPath, songmid);
+    } catch (error) {
+        logWarn(TAG, "Failed to update cached cover fields", {
+            songmid,
+            coverLocalPath,
+            message: (error as Error)?.message,
+        });
+    }
 }
 
 async function downloadFile(sourceUrl: string, targetPath: string): Promise<number> {
@@ -389,6 +510,11 @@ export async function getOrCacheLyric(songmid: string): Promise<{ lyric: string;
         }
     }
 
+    if (isCacheLimitReached()) {
+        logWarn(TAG, "Cache limit reached, skipping lyric download", { songmid });
+        return { lyric: "", trans: "", cached: false };
+    }
+
     const lyricData = await qqMusicService.getLyric(songmid);
     const payload = extractLyricPayload(lyricData);
     try {
@@ -407,21 +533,41 @@ export async function getOrCacheLyric(songmid: string): Promise<{ lyric: string;
     return { ...payload, cached: false };
 }
 
-export async function getOrCacheCoverFile(songmid: string, albummid = ""): Promise<string | null> {
-    const existing = songmid ? getCachedCoverFile(songmid) : null;
+export async function getOrCacheCoverFile(
+    songmid: string,
+    albummid = "",
+    options: { force?: boolean; forceDownload?: boolean } = {},
+): Promise<string | null> {
+    const record = songmid ? getOne("SELECT * FROM cached_tracks WHERE songmid = ?", [songmid]) : null;
+    const existing = !options.force && record?.coverLocalPath && fileExists(record.coverLocalPath)
+        ? record.coverLocalPath
+        : null;
     if (existing) return existing;
-    if (!albummid) return null;
+
+    const resolvedAlbumMid = albummid || record?.albummid || "";
+    if (!resolvedAlbumMid) return null;
 
     ensureCacheDirs();
-    const coverPath = getAlbumCoverFilePath(albummid);
-    if (fileExists(coverPath)) return coverPath;
-
-    const coverSourceUrl = getCoverSourceUrlByAlbumMid(albummid);
+    const coverPath = getAlbumCoverFilePath(resolvedAlbumMid);
+    const coverSourceUrl = getCoverSourceUrlByAlbumMid(resolvedAlbumMid);
     if (!coverSourceUrl) return null;
+
+    if (fileExists(coverPath) && !options.forceDownload) {
+        if (record && record.coverLocalPath !== coverPath) {
+            updateCoverFields(songmid, coverSourceUrl, coverPath);
+        }
+        return coverPath;
+    }
+
+    if (isCacheLimitReached()) {
+        logWarn(TAG, "Cache limit reached, skipping album cover download", { songmid, albummid: resolvedAlbumMid });
+        return null;
+    }
 
     try {
         await downloadFile(coverSourceUrl, coverPath);
-        logInfo(TAG, "Cached album cover file", { songmid, albummid, coverPath });
+        updateCoverFields(songmid, coverSourceUrl, coverPath);
+        logInfo(TAG, "Cached album cover file", { songmid, albummid: resolvedAlbumMid, coverPath });
         return coverPath;
     } catch (error) {
         if (isNoSpaceError(error)) {
@@ -429,7 +575,7 @@ export async function getOrCacheCoverFile(songmid: string, albummid = ""): Promi
         }
         logWarn(TAG, "Failed to cache album cover file", {
             songmid,
-            albummid,
+            albummid: resolvedAlbumMid,
             coverSourceUrl,
             message: (error as Error)?.message,
         });
@@ -458,6 +604,12 @@ async function performCacheSong(song: Song, audioUrl: string): Promise<void> {
 
     ensureCacheDirs();
     const existing = getOne("SELECT * FROM cached_tracks WHERE songmid = ?", [song.songmid]);
+    
+    // If it's a completely new track and cache limit is reached, reject immediately
+    if (!existing && isCacheLimitReached()) {
+        throw new Error("缓存已达到设置的上限，无法写入新歌曲");
+    }
+
     const now = nowIso();
     const normalized = normalizeTrackTextFields(song, existing);
     const audioPath = getAudioFilePath(song.songmid, audioUrl);
@@ -467,6 +619,9 @@ async function performCacheSong(song: Song, audioUrl: string): Promise<void> {
 
     let audioSize = 0;
     if (!fileExists(audioPath)) {
+        if (isCacheLimitReached()) {
+            throw new Error("缓存已达到设置的上限，无法下载音频");
+        }
         try {
             audioSize = await downloadFile(audioUrl, audioPath);
         } catch (error) {
@@ -481,18 +636,22 @@ async function performCacheSong(song: Song, audioUrl: string): Promise<void> {
     }
 
     if (coverSourceUrl && !fileExists(coverPath)) {
-        try {
-            await downloadFile(coverSourceUrl, coverPath);
-            logInfo(TAG, "Cached cover file", { songmid: song.songmid, coverPath });
-        } catch (error) {
-            if (isNoSpaceError(error)) {
-                pauseCacheWrites(error);
+        if (isCacheLimitReached()) {
+            logWarn(TAG, "Cache limit reached, skipping cover download", { songmid: song.songmid });
+        } else {
+            try {
+                await downloadFile(coverSourceUrl, coverPath);
+                logInfo(TAG, "Cached cover file", { songmid: song.songmid, coverPath });
+            } catch (error) {
+                if (isNoSpaceError(error)) {
+                    pauseCacheWrites(error);
+                }
+                logWarn(TAG, "Failed to cache cover file", {
+                    songmid: song.songmid,
+                    coverSourceUrl,
+                    message: (error as Error)?.message,
+                });
             }
-            logWarn(TAG, "Failed to cache cover file", {
-                songmid: song.songmid,
-                coverSourceUrl,
-                message: (error as Error)?.message,
-            });
         }
     }
 
@@ -700,6 +859,11 @@ function createSchema(): void {
         CREATE INDEX IF NOT EXISTS idx_cached_tracks_songname ON cached_tracks(songname);
         CREATE INDEX IF NOT EXISTS idx_cached_tracks_singer ON cached_tracks(singer);
         CREATE INDEX IF NOT EXISTS idx_cached_tracks_albumname ON cached_tracks(albumname);
+
+        CREATE TABLE IF NOT EXISTS cache_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
     `);
     // Migration: add duration column to existing databases
     try {
@@ -707,6 +871,39 @@ function createSchema(): void {
     } catch {
         // Column already exists – ignore
     }
+}
+
+export function getCacheSetting(key: string, defaultValue: string): string {
+    try {
+        const row = db.prepare("SELECT value FROM cache_settings WHERE key = ?").get(key) as { value: string } | undefined;
+        return row ? row.value : defaultValue;
+    } catch {
+        return defaultValue;
+    }
+}
+
+export function setCacheSetting(key: string, value: string): void {
+    try {
+        db.prepare("INSERT INTO cache_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+    } catch (error) {
+        logError(TAG, "Failed to save cache setting", error, { key, value });
+    }
+}
+
+export function getCacheLimit(): number {
+    return Number(getCacheSetting("max_cache_size", "0")) || 0;
+}
+
+export function setCacheLimit(limitBytes: number): void {
+    setCacheSetting("max_cache_size", String(limitBytes));
+}
+
+export function isCacheLimitReached(): boolean {
+    const limit = getCacheLimit();
+    if (limit <= 0) return false;
+
+    const stats = getCachedTrackStats();
+    return stats.totalSize >= limit;
 }
 
 ensureCacheDirs();
@@ -750,6 +947,13 @@ export function enqueueRecacheTrack(songmid: string): CacheJobInfo | null {
     }
 
     return enqueueJob("recache", songmid, async () => {
+        if (record.audioSourceUrl.startsWith(LOCAL_CACHE_AUDIO_SOURCE_PREFIX)) {
+            await safeUnlink(record.coverLocalPath);
+            await safeUnlink(getLyricFilePath(songmid));
+            await verifyAndRebuildTrackCache(record);
+            return;
+        }
+
         await safeUnlink(record.audioLocalPath);
         await safeUnlink(record.coverLocalPath);
         await safeUnlink(getLyricFilePath(songmid));
@@ -829,6 +1033,230 @@ export function enqueueDeleteTracks(songmids: string[]): CacheJobInfo | null {
     });
 }
 
+async function verifyAndRebuildTrackCache(record: CachedTrackRecord): Promise<void> {
+    let dbUpdated = false;
+    const freshSong = await resolveFreshSongMetadata(record);
+    const normalized = normalizeTrackTextFields(freshSong, record);
+    const freshAlbumMid = freshSong.albummid || freshSong.album?.mid || "";
+    let songname = normalized.songname;
+    let singer = normalized.singer;
+    let albumname = normalized.albumname;
+    let albummid = freshAlbumMid;
+    let coverLocalPath = record.coverLocalPath;
+    let coverSourceUrl = getCoverSourceUrl({
+        albummid,
+        album: { mid: albummid },
+    });
+    let intro = record.intro;
+    let duration = Number(freshSong.interval || record.duration || 0);
+
+    const metadataChanged =
+        songname !== record.songname ||
+        singer !== record.singer ||
+        albumname !== record.albumname ||
+        albummid !== record.albummid ||
+        duration !== Number(record.duration || 0);
+    if (metadataChanged) {
+        dbUpdated = true;
+        logInfo(TAG, "Resolved fresh track metadata during library refresh", {
+            songmid: record.songmid,
+            previousAlbumMid: record.albummid,
+            nextAlbumMid: albummid,
+        });
+    }
+
+    // 1. Check Lyric cache
+    const lyricPath = getLyricFilePath(record.songmid);
+    if (!fileExists(lyricPath)) {
+        logInfo(TAG, "Lyric cache missing, rebuilding...", { songmid: record.songmid });
+        try {
+            const lyricData = await getOrCacheLyric(record.songmid);
+            if (lyricData.lyric) {
+                const snippet = stripLyricText(lyricData.lyric);
+                const song = {
+                    songname,
+                    singer,
+                    albumname,
+                    albummid,
+                } as Song;
+                intro = formatSongIntro(song, snippet);
+                dbUpdated = true;
+            }
+        } catch (error) {
+            logWarn(TAG, "Failed to rebuild lyric cache during library refresh", { songmid: record.songmid, message: (error as Error)?.message });
+        }
+    }
+
+    if (metadataChanged && intro === record.intro) {
+        const lyricSnippet = await resolveLyricSnippet(record.songmid);
+        intro = formatSongIntro({
+            ...freshSong,
+            songname,
+            singer,
+            albumname,
+            albummid,
+        }, lyricSnippet);
+    }
+
+    // 2. Check Cover cache
+    const expectedCoverLocalPath = albummid ? getAlbumCoverFilePath(albummid) : "";
+    const coverExists = fileExists(coverLocalPath);
+    const coverPathChanged = Boolean(expectedCoverLocalPath && coverLocalPath !== expectedCoverLocalPath);
+    const shouldRebuildCover = Boolean(albummid && (!coverExists || coverPathChanged || record.albummid !== albummid));
+    if (shouldRebuildCover) {
+        logInfo(TAG, "Cover cache stale or missing, rebuilding...", {
+            songmid: record.songmid,
+            previousAlbumMid: record.albummid,
+            nextAlbumMid: albummid,
+        });
+        try {
+            const newCoverPath = await getOrCacheCoverFile(record.songmid, albummid, {
+                force: true,
+                forceDownload: !fileExists(expectedCoverLocalPath),
+            });
+            if (newCoverPath && fileExists(newCoverPath)) {
+                coverLocalPath = newCoverPath;
+                dbUpdated = true;
+            }
+        } catch (error) {
+            logWarn(TAG, "Failed to rebuild cover cache during library refresh", { songmid: record.songmid, message: (error as Error)?.message });
+        }
+    }
+
+    if (dbUpdated) {
+        try {
+            db.prepare(
+                `UPDATE cached_tracks 
+                 SET songname = ?,
+                     singer = ?,
+                     albumname = ?,
+                     albummid = ?,
+                     intro = ?,
+                     duration = ?,
+                     cover_source_url = ?,
+                     cover_local_path = ?
+                 WHERE songmid = ?`
+            ).run(
+                songname,
+                singer,
+                albumname,
+                albummid,
+                intro || formatSongIntro({
+                    ...freshSong,
+                    songname,
+                    singer,
+                    albumname,
+                    albummid,
+                }),
+                duration,
+                coverSourceUrl,
+                coverLocalPath,
+                record.songmid,
+            );
+            logInfo(TAG, "Updated track cache record in DB", { songmid: record.songmid, coverLocalPath, albummid });
+        } catch (error) {
+            logError(TAG, "Failed to update track record in DB during library refresh", error, { songmid: record.songmid });
+        }
+    }
+}
+
+function buildFallbackRecordForAudioFile(songmid: string, audioLocalPath: string, audioSize: number): CachedTrackRecord {
+    const now = nowIso();
+    return {
+        songmid,
+        songname: songmid,
+        singer: "Unknown Artist",
+        albumname: "Unknown Album",
+        albummid: "",
+        intro: songmid,
+        audioSourceUrl: `${LOCAL_CACHE_AUDIO_SOURCE_PREFIX}${songmid}`,
+        audioLocalPath,
+        audioSize,
+        duration: 0,
+        coverSourceUrl: "",
+        coverLocalPath: "",
+        requestedBy: "LocalCache",
+        cachedAt: now,
+        lastPlayedAt: now,
+    };
+}
+
+async function importMissingAudioFilesIntoIndex(existingSongmids: Set<string>): Promise<number> {
+    if (!fs.existsSync(AUDIO_DIR)) return 0;
+
+    let importedCount = 0;
+    const files = fs.readdirSync(AUDIO_DIR);
+    for (const file of files) {
+        const ext = path.extname(file).toLowerCase();
+        if (!AUDIO_FILE_EXTENSIONS.has(ext)) {
+            continue;
+        }
+
+        const songmid = path.basename(file, ext);
+        if (!songmid || existingSongmids.has(songmid)) {
+            continue;
+        }
+
+        const audioLocalPath = path.join(AUDIO_DIR, file);
+        let audioSize = 0;
+        try {
+            const stat = fs.statSync(audioLocalPath);
+            if (!stat.isFile()) continue;
+            audioSize = stat.size;
+        } catch {
+            continue;
+        }
+
+        const fallback = buildFallbackRecordForAudioFile(songmid, audioLocalPath, audioSize);
+        const freshSong = await resolveFreshSongMetadata(fallback);
+        const normalized = normalizeTrackTextFields(freshSong, fallback);
+        const albummid = freshSong.albummid || freshSong.album?.mid || "";
+        const coverSourceUrl = getCoverSourceUrl({ albummid, album: { mid: albummid } });
+        const coverLocalPath = albummid
+            ? (await getOrCacheCoverFile(songmid, albummid, { force: true })) || ""
+            : "";
+        const lyricSnippet = await resolveLyricSnippet(songmid);
+
+        upsertRecord({
+            ...fallback,
+            songname: normalized.songname,
+            singer: normalized.singer,
+            albumname: normalized.albumname,
+            albummid,
+            intro: formatSongIntro({
+                ...freshSong,
+                songname: normalized.songname,
+                singer: normalized.singer,
+                albumname: normalized.albumname,
+                albummid,
+            }, lyricSnippet),
+            duration: Number(freshSong.interval || 0) || 0,
+            coverSourceUrl,
+            coverLocalPath,
+        });
+        existingSongmids.add(songmid);
+        importedCount += 1;
+        logInfo(TAG, "Imported orphaned local audio file into cache index", { songmid, audioLocalPath });
+    }
+
+    return importedCount;
+}
+
+export function enqueueRefreshLibrary(): CacheJobInfo {
+    return enqueueJob("refreshLibrary", "all", async () => {
+        const records = queryRows("SELECT * FROM cached_tracks");
+        logInfo(TAG, "Starting library-wide refresh and rebuilding missing cache files...", { totalTracks: records.length });
+        
+        for (const record of records) {
+            await verifyAndRebuildTrackCache(record);
+        }
+
+        const importedCount = await importMissingAudioFilesIntoIndex(new Set(records.map((record) => record.songmid)));
+        
+        logInfo(TAG, "Library refresh completed successfully.", { importedCount });
+    });
+}
+
 export function getCachedTrackStats(): CachedTrackStats {
     const playableRows = queryRows("SELECT * FROM cached_tracks")
         .filter((record) => fileExists(record.audioLocalPath));
@@ -858,6 +1286,7 @@ export function getCachedTrackStats(): CachedTrackStats {
         cacheWritesPaused: cacheWriteState.writesPaused,
         cacheWriteError: cacheWriteState.error,
         cacheWriteUpdatedAt: cacheWriteState.updatedAt,
+        cacheLimit: getCacheLimit(),
     };
 }
 
@@ -912,7 +1341,7 @@ export function getRandomCachedTrack() {
         SELECT * FROM cached_tracks
         ORDER BY RANDOM()
         LIMIT 1
-    `).raw(true).get() as any[];
+    `).get() as any;
     if (!row) {
         return null;
     }

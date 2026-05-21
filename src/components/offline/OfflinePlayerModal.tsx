@@ -11,6 +11,7 @@ type OfflineTrack = {
   cachedAt: string;
   lastPlayedAt: string;
   audioSize: number;
+  audioQuality: string;
   audioUrl: string;
   coverUrl: string;
 };
@@ -222,6 +223,9 @@ const OfflinePlayerModal: React.FC<OfflinePlayerModalProps> = ({
                       <div className="text-[13px] font-semibold text-md-on-surface-variant bg-white/5 border border-white/5 px-3 py-1.5 rounded-full shadow-inner">
                         缓存体积 {formatSize(track.audioSize)}
                       </div>
+                      <div className="text-[13px] font-semibold text-md-primary bg-md-primary/10 border border-md-primary/15 px-3 py-1.5 rounded-full shadow-inner">
+                        {track.audioQuality || "未知音质"}
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-3">
@@ -296,7 +300,7 @@ const OfflinePlayerModal: React.FC<OfflinePlayerModalProps> = ({
               <p className="text-[14px] leading-relaxed text-md-on-surface-variant font-medium">
                 {track.intro || "暂无离线简介。"}
               </p>
-              <div className="mt-6 grid gap-4 text-sm sm:grid-cols-3">
+              <div className="mt-6 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
                 <div className="glass-panel rounded-[20px] p-5 shadow-sm hover:scale-[1.02] hover:bg-white/5 hover:border-white/15 transition-all duration-300">
                   <div className="text-[11px] font-bold uppercase tracking-widest text-md-on-surface-variant opacity-80">缓存时间</div>
                   <div className="mt-2 font-semibold text-md-on-surface">{formatTime(track.cachedAt)}</div>
@@ -304,6 +308,10 @@ const OfflinePlayerModal: React.FC<OfflinePlayerModalProps> = ({
                 <div className="glass-panel rounded-[20px] p-5 shadow-sm hover:scale-[1.02] hover:bg-white/5 hover:border-white/15 transition-all duration-300">
                   <div className="text-[11px] font-bold uppercase tracking-widest text-md-on-surface-variant opacity-80">最近播放</div>
                   <div className="mt-2 font-semibold text-md-on-surface">{formatTime(track.lastPlayedAt)}</div>
+                </div>
+                <div className="glass-panel rounded-[20px] p-5 shadow-sm hover:scale-[1.02] hover:bg-white/5 hover:border-white/15 transition-all duration-300">
+                  <div className="text-[11px] font-bold uppercase tracking-widest text-md-on-surface-variant opacity-80">音频质量</div>
+                  <div className="mt-2 font-semibold text-md-on-surface">{track.audioQuality || "未知音质"}</div>
                 </div>
                 <div className="glass-panel rounded-[20px] p-5 shadow-sm hover:scale-[1.02] hover:bg-white/5 hover:border-white/15 transition-all duration-300">
                   <div className="text-[11px] font-bold uppercase tracking-widest text-md-on-surface-variant opacity-80">歌曲 MID</div>

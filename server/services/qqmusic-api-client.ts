@@ -251,6 +251,10 @@ export async function getSongUrl(songmid: string, roomCookie: string | null): Pr
     }
 }
 
+export async function getSongInfo(songmid: string): Promise<any> {
+    return callQQMusic("/song/info", { songmid });
+}
+
 export async function getUserSonglist(userId: string, roomCookie: string | null = null): Promise<any> {
     return callQQMusic("/user/songlist", { id: userId }, roomCookie);
 }

@@ -15,6 +15,8 @@ export interface SongInfo {
   albumname?: string;
   interval?: number;
   playUrl?: string;
+  roomSeq?: number;
+  roomStartedAt?: number;
 }
 
 interface PendingPlay {

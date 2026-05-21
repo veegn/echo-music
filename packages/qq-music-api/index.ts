@@ -10,6 +10,7 @@ const routeToHandler = {
   '/recommend/playlist/u': 'getPersonalRecommend',
   '/search': 'getSearchByKey',
   '/search/hot': 'getHotKey',
+  '/song/info': 'getSongInfo',
   '/song/url': 'getMusicPlay',
   '/songlist': 'getSongListDetail',
   '/songs/new': 'getNewSongs',
