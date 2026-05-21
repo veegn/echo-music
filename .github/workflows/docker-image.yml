@@ -2,7 +2,7 @@ name: Build and Push Docker Image
 
 on:
   push:
-    branches: [ "master", "release" ]
+    branches: [ "master", "release/*" ]
   workflow_dispatch:
     inputs:
       tag:
@@ -43,7 +43,7 @@ jobs:
           SHA_SHORT="${GITHUB_SHA:0:7}"
 
           # Determine version: release branch uses release/* tag, master uses package.json
-          if [ "${GITHUB_REF_NAME}" = "release" ]; then
+          if [[ "${GITHUB_REF_NAME}" == release/* ]]; then
             RELEASE_TAG=$(git tag --list 'release/*' --sort=-creatordate | head -1)
             if [ -n "${RELEASE_TAG}" ] && [[ "${RELEASE_TAG}" =~ ^release/(.+)$ ]]; then
               PKG_VER="${BASH_REMATCH[1]}"
