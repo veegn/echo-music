@@ -15,3 +15,5 @@ server/test-storage/
 output/
 .claude/
 tmpclaude-*
+vendor.chunk.*.js
+packages/qq-music-api/tests/cassettes/*

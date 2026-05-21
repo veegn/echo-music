@@ -1,270 +1,115 @@
 import { create } from 'zustand';
-import { io, Socket } from 'socket.io-client';
-import { ChatMessage, RoomState } from './types';
 
-interface AppState {
-  socket: Socket | null;
-  connectionState: 'connected' | 'connecting' | 'disconnected';
-  userName: string;
-  room: RoomState | null;
-  chat: ChatMessage[];
-  toast: { message: string; type: 'success' | 'error' | 'info'; id: number } | null;
-  showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
-  clearToast: () => void;
-  setUserName: (name: string) => void;
-  setRoomState: (room: RoomState | null) => void;
-  joinRoom: (roomId: string, password?: string) => Promise<void>;
-  leaveRoom: () => void;
-  deleteRoom: () => Promise<void>;
-  addSong: (song: any) => void;
-  skipSong: (isAuto?: boolean) => void;
-  reorderQueue: (oldIndex: number, newIndex: number) => void;
-  removeSong: (index: number) => void;
-  setCookie: (cookie: string) => Promise<void>;
-  syncPlayer: (currentTime: number, isPlaying: boolean) => void;
-  controlPlayback: (currentTime: number, isPlaying: boolean) => void;
-
-  playSongs: (songs: any[]) => void;
-  clearQueue: () => void;
-  fetchRooms: () => Promise<any[]>;
+export interface ToastMessage {
+  message: string;
+  type: 'info' | 'success' | 'error';
+  id: number;
 }
 
-const USER_NAME_KEY = 'echo_music_username';
+/** Minimal song info needed to request playback */
+export interface SongInfo {
+  songmid: string;
+  songname: string;
+  singer: string;
+  albummid?: string;
+  albumname?: string;
+  interval?: number;
+  playUrl?: string;
+}
+
+interface PendingPlay {
+  song: SongInfo;
+  /** Monotonic counter so Player can detect new requests (even for the same song) */
+  seq: number;
+}
+
+interface AppState {
+  toast: ToastMessage | null;
+
+  /** Stable browser-local playback session id */
+  clientId: string;
+
+  /** QQ Music VIP Cookie (stored in localStorage) */
+  cookie: string;
+
+  /** Song waiting to be picked up by Player */
+  pendingPlaySong: PendingPlay | null;
+
+  showToast: (message: string, type?: 'info' | 'success' | 'error') => void;
+  clearToast: () => void;
+  setCookie: (cookie: string) => void;
+
+  /** Request Player to play a song (called from MusicPanel, OfflineLibrary, etc.) */
+  requestPlay: (song: SongInfo) => void;
+  /** Player calls this after picking up the pending song */
+  consumePlayRequest: () => void;
+}
+
+const COOKIE_KEY = 'echo_music_cookie';
+const CLIENT_ID_KEY = 'echo_music_client_id';
+let playSeq = 0;
+
+function loadCookie(): string {
+  try {
+    return localStorage.getItem(COOKIE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function createClientId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `client-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function loadClientId(): string {
+  try {
+    const existing = localStorage.getItem(CLIENT_ID_KEY);
+    if (existing) return existing;
+    const next = createClientId();
+    localStorage.setItem(CLIENT_ID_KEY, next);
+    return next;
+  } catch {
+    return createClientId();
+  }
+}
 
 export const useStore = create<AppState>((set, get) => ({
-  socket: null,
-  connectionState: 'disconnected',
-  userName: localStorage.getItem(USER_NAME_KEY) || '',
-  room: null,
-  chat: [],
   toast: null,
+  clientId: loadClientId(),
+  cookie: loadCookie(),
+  pendingPlaySong: null,
+
   showToast: (message, type = 'info') => {
     const id = Date.now();
     set({ toast: { message, type, id } });
     setTimeout(() => {
-      if (get().toast?.id === id) {
-        set({ toast: null });
-      }
+      if (get().toast?.id === id) set({ toast: null });
     }, 3000);
   },
+
   clearToast: () => set({ toast: null }),
-  setUserName: (name) => {
-    localStorage.setItem(USER_NAME_KEY, name);
-    set({ userName: name });
-  },
-  setRoomState: (room) => set({ room }),
-  joinRoom: (roomId, password) => {
-    return new Promise((resolve, reject) => {
-      const socket = io('/', { transports: ['websocket'] });
-      let resolved = false;
 
-      socket.on('connect', () => {
-        set({ connectionState: 'connected' });
-        socket.emit('join_room', { roomId, userName: get().userName, password });
-      });
-
-      socket.on('disconnect', () => {
-        set({ connectionState: 'disconnected' });
-      });
-
-      socket.on('connect_error', () => {
-        set({ connectionState: 'connecting' });
-      });
-
-      socket.on('room_state', (state: RoomState) => {
-        set({ room: state, chat: state.chat || [] });
-        if (!resolved) {
-          window.history.pushState({}, '', '?room=' + state.id);
-          resolved = true;
-          resolve();
-        }
-      });
-
-      socket.on('users_changed', ({
-        users,
-        syncLeaderId,
-        syncLeaderName,
-        syncTerm,
-        syncVersion,
-        syncLeaseUntil,
-      }: Pick<RoomState, 'users' | 'syncLeaderId' | 'syncLeaderName' | 'syncTerm' | 'syncVersion' | 'syncLeaseUntil'>) => {
-        set((state) => {
-          if (!state.room) return state;
-          return {
-            room: {
-              ...state.room,
-              users,
-              syncLeaderId,
-              syncLeaderName,
-              syncTerm,
-              syncVersion,
-              syncLeaseUntil,
-            },
-          };
-        });
-      });
-
-
-      socket.on('player_sync', ({
-        currentTime,
-        isPlaying,
-        syncedAt,
-        syncLeaderId,
-        syncLeaderName,
-        syncTerm,
-        syncVersion,
-      }: {
-        currentTime: number;
-        isPlaying: boolean;
-        syncedAt?: number;
-        syncLeaderId?: string;
-        syncLeaderName?: string;
-        syncTerm?: number;
-        syncVersion?: number;
-      }) => {
-        set((state) => {
-          if (!state.room) return state;
-          if (syncVersion !== undefined && state.room.syncVersion !== undefined && syncVersion < state.room.syncVersion) {
-            return state; // Ignore stale sync events
-          }
-
-          let timeSinceServerEmitted = syncedAt ? (Date.now() - syncedAt) / 1000 : 0;
-          let validOffset = Math.max(0, timeSinceServerEmitted);
-          let finalTime = isPlaying ? currentTime + validOffset : currentTime;
-
-          return {
-            room: {
-              ...state.room,
-              currentTime: finalTime,
-              isPlaying,
-              syncLeaderId: syncLeaderId ?? state.room.syncLeaderId,
-              syncLeaderName: syncLeaderName ?? state.room.syncLeaderName,
-              syncTerm: syncTerm ?? state.room.syncTerm,
-              syncVersion: syncVersion ?? state.room.syncVersion,
-            },
-          };
-        });
-      });
-
-      socket.on('error', (err: string) => {
-        if (!resolved) {
-          resolved = true;
-          socket.disconnect();
-          reject(new Error(err));
-        }
-      });
-
-      socket.on('room_deleted', (payload?: { roomId?: string; message?: string; deletedBySocketId?: string }) => {
-        const deletedBySelf = payload?.deletedBySocketId && payload.deletedBySocketId === socket.id;
-        const currentSocket = get().socket;
-        currentSocket?.disconnect();
-        set({ socket: null, room: null, chat: [], connectionState: 'disconnected' });
-        window.history.pushState({}, '', window.location.pathname);
-        get().showToast(
-          deletedBySelf ? '房间已删除' : '房间已被删除',
-          deletedBySelf ? 'success' : 'info',
-        );
-      });
-
-      set({ socket, connectionState: 'connecting' });
-    });
-  },
-  leaveRoom: () => {
-    const { socket } = get();
-    if (socket) {
-      socket.disconnect();
-    }
-    set({ socket: null, room: null, chat: [], connectionState: 'disconnected' });
-    window.history.pushState({}, '', window.location.pathname);
-  },
-  deleteRoom: () => {
-    return new Promise((resolve, reject) => {
-      const socket = get().socket;
-      if (!socket) {
-        reject(new Error('Socket not connected'));
-        return;
-      }
-
-      socket.emit('delete_room', (response?: { success?: boolean; error?: string }) => {
-        if (response?.success) {
-          resolve();
-          return;
-        }
-
-        reject(new Error(response?.error || 'Failed to delete room'));
-      });
-    });
-  },
-  addSong: (song) => {
-    get().socket?.emit('add_song', song);
-  },
-  skipSong: (isAuto) => {
-    get().socket?.emit('skip_song', isAuto);
-  },
-  reorderQueue: (oldIndex, newIndex) => {
-    get().socket?.emit('reorder_queue', { oldIndex, newIndex });
-  },
-  removeSong: (index) => {
-    get().socket?.emit('remove_song', index);
-  },
   setCookie: (cookie) => {
-    return new Promise((resolve, reject) => {
-      const socket = get().socket;
-      if (!socket) {
-        reject(new Error('Socket not connected'));
-        return;
-      }
-
-      socket.emit('set_cookie', cookie, (response?: { success?: boolean; error?: string }) => {
-        if (response?.success) {
-          resolve();
-          return;
-        }
-
-        reject(new Error(response?.error || 'Failed to save cookie'));
-      });
-    });
-  },
-  syncPlayer: (currentTime, isPlaying) => {
-    const room = get().room;
-    get().socket?.emit('sync_player', {
-      currentTime,
-      isPlaying,
-      term: room?.syncTerm ?? 0,
-      version: room?.syncVersion ?? 0,
-    });
-    set((state) => {
-      if (state.room) {
-        return { room: { ...state.room, currentTime, isPlaying } };
-      }
-      return state;
-    });
-  },
-  controlPlayback: (currentTime, isPlaying) => {
-    const room = get().room;
-    get().socket?.emit('control_playback', { currentTime, isPlaying, version: room?.syncVersion ?? 0 });
-    set((state) => {
-      if (state.room) {
-        return { room: { ...state.room, currentTime, isPlaying } };
-      }
-      return state;
-    });
-  },
-
-  playSongs: (songs) => {
-    get().socket?.emit('play_songs', songs);
-  },
-  clearQueue: () => {
-    get().socket?.emit('clear_queue');
-  },
-  fetchRooms: async () => {
     try {
-      const res = await fetch('/api/rooms');
-      const data = await res.json();
-      return Array.isArray(data) ? data : [];
-    } catch (err) {
-      console.error('Failed to fetch rooms:', err);
-      return [];
-    }
+      if (cookie) {
+        localStorage.setItem(COOKIE_KEY, cookie);
+      } else {
+        localStorage.removeItem(COOKIE_KEY);
+      }
+    } catch {}
+    set({ cookie });
   },
+
+  requestPlay: (song) => {
+    playSeq += 1;
+    set({ pendingPlaySong: { song, seq: playSeq } });
+  },
+
+  consumePlayRequest: () => {
+    set({ pendingPlaySong: null });
+  },
+
 }));

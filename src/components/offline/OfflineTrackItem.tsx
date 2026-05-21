@@ -36,14 +36,16 @@ const OfflineTrackItem: React.FC<OfflineTrackItemProps> = ({
 }) => {
   return (
     <div
-      className="flex items-center gap-3 rounded-[24px] border border-zinc-800/60 bg-zinc-900/45 px-4 py-3 transition-all hover:border-emerald-500/25 hover:bg-zinc-900/85"
+      className={`flex items-center gap-3 rounded-[20px] px-4 py-3 transition-colors border ${
+        isSelected ? 'bg-md-secondary-container/20 border-md-secondary-container/50' : 'bg-md-surface-container border-md-outline-variant/20 hover:bg-md-surface-container-highest'
+      }`}
     >
       <label className="flex shrink-0 items-center cursor-pointer">
         <input
           type="checkbox"
           checked={isSelected}
           onChange={onToggleSelection}
-          className="h-4 w-4 rounded border-zinc-700 bg-zinc-950 text-emerald-500 focus:ring-emerald-500/40"
+          className="h-[18px] w-[18px] rounded-[4px] border-md-outline-variant/50 bg-md-surface-container text-md-primary focus:ring-md-primary/40 focus:ring-offset-0"
         />
       </label>
       <button
@@ -54,16 +56,15 @@ const OfflineTrackItem: React.FC<OfflineTrackItemProps> = ({
           <img
             src={track.coverUrl}
             alt={track.songname}
-            className="h-16 w-16 rounded-2xl bg-zinc-900 object-cover shadow-lg"
+            className="h-[56px] w-[56px] rounded-[12px] bg-md-surface-container-highest object-cover shadow-sm"
           />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-bold text-zinc-100">{track.songname}</div>
-            <div className="mt-1 truncate text-xs text-zinc-400">{track.singer}</div>
-            <div className="mt-1 truncate text-[11px] text-zinc-500">{track.albumname}</div>
+            <div className="truncate text-[15px] font-medium tracking-tight text-md-on-surface">{track.songname}</div>
+            <div className="mt-0.5 truncate text-[13px] text-md-on-surface-variant">{track.singer}</div>
+            <div className="mt-0.5 truncate text-[12px] text-md-on-surface-variant opacity-80">{track.albumname}</div>
           </div>
-          <div className="shrink-0 text-right">
-            <div className="text-xs font-semibold text-zinc-300">{formatSize(track.audioSize)}</div>
-            <div className="mt-1 text-[11px] text-zinc-500">点击播放</div>
+          <div className="shrink-0 text-right pr-2">
+            <div className="text-[13px] font-medium text-md-on-surface-variant">{formatSize(track.audioSize)}</div>
           </div>
         </div>
       </button>

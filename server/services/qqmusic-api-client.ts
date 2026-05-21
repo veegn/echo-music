@@ -1,5 +1,5 @@
 import { logDebug, logError, logInfo, logWarn } from "../logger.js";
-import { normalizeCookie } from "./qqmusic-cookie.js";
+import { normalizeCookie, parseCookieMap, summarizeCookie } from "./qqmusic-cookie.js";
 import QQMusic from "qq-music-api";
 
 const TAG = "QQMusicApiClient";
@@ -11,6 +11,15 @@ function summarizeQQMusicError(result: any) {
     const error = result?.error ?? result?.data?.error ?? result?.body?.error;
     if (!error) {
         return null;
+    }
+
+    if (typeof error === "string") {
+        return {
+            name: "QQMusicBusinessError",
+            message: error,
+            code: result?.data?.code ?? result?.code,
+            data: error,
+        };
     }
 
     const responseData = error?.response?.data;
@@ -26,6 +35,22 @@ function summarizeQQMusicError(result: any) {
         data: typeof responseData === "string"
             ? responseData.slice(0, 300)
             : responseData ?? null,
+    };
+}
+
+function summarizeAuthCookie(cookie: string | undefined): Record<string, unknown> {
+    if (!cookie) {
+        return { hasCookie: false };
+    }
+
+    const cookieMap = parseCookieMap(cookie);
+    return {
+        hasCookie: true,
+        ...summarizeCookie(cookie),
+        hasPsk: Boolean(cookieMap.p_skey || cookieMap.skey || cookieMap.p_lskey || cookieMap.lskey),
+        hasMusicKey: Boolean(cookieMap.qqmusic_key || cookieMap.qm_keyst),
+        hasSuperToken: Boolean(cookieMap.superkey || cookieMap.supertoken || cookieMap.superuin),
+        hasQimei: Boolean(cookieMap._qimei_h38),
     };
 }
 
@@ -45,6 +70,26 @@ async function callQQMusic(
 
     const startedAt = Date.now();
     try {
+        if (path === "/user/songlist") {
+            const authSummary = summarizeAuthCookie(finalCookie);
+            logInfo(TAG, "user/songlist request diagnostics", {
+                params,
+                cookie: authSummary,
+            });
+            if (authSummary.hasCookie && !authSummary.hasMusicKey) {
+                logWarn(TAG, "user/songlist cookie is missing qqmusic_key/qm_keyst; profile playlist API may reject it", {
+                    params,
+                    cookie: authSummary,
+                });
+            }
+            if (authSummary.hasCookie && !authSummary.hasPsk) {
+                logWarn(TAG, "user/songlist cookie is missing p_skey/skey; profile playlist API may reject it", {
+                    params,
+                    cookie: authSummary,
+                });
+            }
+        }
+
         const result = await apiCall(path, { ...params, cookie: finalCookie });
         const durationMs = Date.now() - startedAt;
 

@@ -156,13 +156,12 @@ export async function verifyCookie(cookie: string): Promise<{ success: boolean; 
     }
 
     const map = parseCookieMap(normalized);
-    const authKeys = ["qqmusic_key", "qm_keyst", "p_skey", "skey", "p_lskey", "lskey"];
-    if (!authKeys.some((key) => !!map[key])) {
-        logWarn(TAG, "Cookie validation failed: missing auth key", {
+    if (!map.qqmusic_key && !map.qm_keyst) {
+        logWarn(TAG, "Cookie validation failed: missing QQ Music auth key", {
             uin,
             keys: Object.keys(map),
         });
-        return { success: false, message: "Cookie missing auth key" };
+        return { success: false, message: "Cookie missing qqmusic_key/qm_keyst" };
     }
 
     logInfo(TAG, "Cookie validation passed", { uin, keyCount: Object.keys(map).length });

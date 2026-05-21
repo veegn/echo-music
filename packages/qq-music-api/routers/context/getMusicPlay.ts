@@ -4,7 +4,7 @@ import { errorLog } from '../../util/debug';
 
 const ALLOWED_QUALITIES = ['m4a', 128, 320, 'ape', 'flac'];
 const DEFAULT_QUALITY = 128;
-const QUALITY_FALLBACK_ORDER: Array<string | number> = ['flac', 320, 128];
+const QUALITY_FALLBACK_ORDER: Array<string | number> = ['flac', 320, 128, 'm4a'];
 const GUID = '1429839143';
 const SIGN = 'zzannc1o6o9b4i971602f3554385022046ab796512b7012';
 
