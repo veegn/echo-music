@@ -1,113 +1,59 @@
-import { Response, Router } from "express";
-import { Server } from "socket.io";
+import { Router, RequestHandler, Request, Response, NextFunction } from "express";
 import * as qqMusicService from "../services/qqmusic.service.js";
-import * as roomService from "../services/room.service.js";
-import { logError, logInfo, logWarn } from "../logger.js";
-import type { RequestHandler, Request, NextFunction } from "express";
+import * as musicCacheService from "../services/music-cache.service.js";
+import { logWarn } from "../logger.js";
 
 const TAG = "QQMusicRoutes";
 
-function extractPlaylistList(payload: any): any[] {
-    const candidates = [
-        payload?.list,
-        payload?.data?.list,
-        payload?.data?.response?.data?.playlists,
-        payload?.data?.data?.playlists,
-        payload?.response?.data?.playlists,
-    ];
-
-    return candidates.find(Array.isArray) || [];
-}
-
-function extractRadioStations(payload: any): any[] {
-    const groupList =
-        payload?.data?.data?.data?.groupList ||
-        payload?.data?.data?.groupList ||
-        payload?.data?.groupList ||
-        payload?.groupList ||
-        [];
-
-    if (!Array.isArray(groupList)) return [];
-
-    return groupList.flatMap((group: any) =>
-        Array.isArray(group?.radioList)
-            ? group.radioList.map((station: any) => ({
-                ...station,
-                groupName: group.name || "",
-            }))
-            : []
-    );
-}
-
-function extractRadioTracks(payload: any): any[] {
-    const candidates = [
-        payload?.tracks,
-        payload?.data?.tracks,
-        payload?.data?.trackList,
-        payload?.data?.songlist,
-        payload?.data?.new_song?.data?.songlist,
-        payload?.data?.data?.tracks,
-        payload?.data?.data?.trackList,
-        payload?.data?.data?.songlist,
-    ];
-
-    return candidates.find(Array.isArray) || [];
-}
-
-function badRequest(res: Response, error: string) {
-    return res.status(400).json({ error });
-}
-
-function notFound(res: Response, error: string) {
-    return res.status(404).json({ error });
-}
-
-function handleError(res: Response, err: any) {
-    logError(TAG, "API Error", err);
-    res.status(500).json({ error: err.message });
-}
-
-// Wrapper to auto-catch async errors and avoid repetative try-catch blocks
 function asyncHandler(fn: RequestHandler): RequestHandler {
     return (req: Request, res: Response, next: NextFunction) => {
-        Promise.resolve(fn(req, res, next)).catch(err => {
-            handleError(res, err);
-        });
+        Promise.resolve(fn(req, res, next)).catch(next);
     };
 }
 
-export default function createQQMusicRouter(io: Server): Router {
+function badRequest(res: Response, message: string) {
+    return res.status(400).json({ error: message });
+}
+
+function notFound(res: Response, message: string) {
+    return res.status(404).json({ error: message });
+}
+
+function extractPlaylistList(payload: any) {
+    return payload?.data?.list ?? payload?.data?.data?.list ?? payload?.list ?? payload ?? [];
+}
+
+function extractRadioTracks(payload: any) {
+    const tracks =
+        payload?.data?.songlist?.data?.tracks ??
+        payload?.data?.data?.songlist?.tracks ??
+        payload?.songlist?.tracks ??
+        payload?.tracks ??
+        [];
+    return tracks;
+}
+
+function extractRadioStations(payload: any) {
+    return payload?.data?.radiolist?.data?.radio_list ?? payload?.radio_list ?? payload?.stations ?? [];
+}
+
+/** Extract QQ Music cookie from X-QQMusic-Cookie header. */
+function getCookie(req: Request): string | null {
+    if (req.query.cookie) {
+        logWarn(TAG, "Ignoring QQ Music cookie passed through query string", { path: req.path });
+    }
+    return (req.get("x-qqmusic-cookie") as string) || null;
+}
+
+export default function createQQMusicRouter(): Router {
     const router = Router();
 
     router.post("/verify-cookie", asyncHandler(async (req, res) => {
         const { cookie } = req.body;
         if (!cookie) {
-            logWarn(TAG, "Cookie is empty");
             return res.json({ success: false, message: "Cookie is required" });
         }
         res.json(await qqMusicService.verifyCookie(cookie));
-    }));
-
-    router.post("/room-cookie", asyncHandler(async (req, res) => {
-        const { roomId, cookie } = req.body;
-        if (!roomId) return badRequest(res, "roomId is required");
-
-        const room = roomService.getRoom(String(roomId));
-        if (!room) return notFound(res, "Room not found");
-
-        const normalizedCookie = String(cookie || "").trim();
-        if (normalizedCookie) {
-            const result = await qqMusicService.verifyCookie(normalizedCookie);
-            if (!result.success) {
-                return res.status(400).json({ success: false, message: result.message || "Invalid cookie" });
-            }
-        }
-
-        roomService.setRoomCookie(room, normalizedCookie);
-        return res.json({
-            success: true,
-            room: roomService.getSafeRoomState(room),
-        });
     }));
 
     router.get("/search", asyncHandler(async (req, res) => {
@@ -117,44 +63,41 @@ export default function createQQMusicRouter(io: Server): Router {
     }));
 
     router.get("/song/url", asyncHandler(async (req, res) => {
-        const { id, roomId } = req.query;
+        const { id } = req.query;
+        const cookie = getCookie(req);
         if (!id) return badRequest(res, "Song ID is required");
-        const room = roomId ? roomService.getRoom(roomId as string) : undefined;
-        const cookie = room?.hostCookie ?? null;
         res.json(await qqMusicService.getSongUrl(id as string, cookie));
     }));
 
     router.get("/user/songlist", asyncHandler(async (req, res) => {
-        const { id, roomId } = req.query;
-        if (!id) return badRequest(res, "User ID is required");
-        const room = roomId ? roomService.getRoom(roomId as string) : undefined;
-        if (roomId && !room) return notFound(res, "Room not found");
-        const cookie = room?.hostCookie ?? null;
-        if (roomId && !cookie) return badRequest(res, "Host QQMusic cookie is required for user playlists");
-
+        let { id } = req.query;
+        const cookie = getCookie(req);
+        // Extract QQ UIN from cookie if not provided
+        if (!id && cookie) {
+            const extracted = qqMusicService.extractUin(cookie);
+            if (extracted) id = extracted;
+        }
+        if (!id) return badRequest(res, "User ID or valid cookie is required");
         const result = await qqMusicService.getUserSonglist(id as string, cookie);
         res.json({ ...result, list: extractPlaylistList(result) });
     }));
 
     router.get("/recommend/playlist/u", asyncHandler(async (req, res) => {
-        const { roomId } = req.query;
-        const room = roomId ? roomService.getRoom(roomId as string) : undefined;
-        if (roomId && !room) return notFound(res, "Room not found");
-        res.json(await qqMusicService.getRecommendPlaylist(room?.hostCookie ?? null));
+        const cookie = getCookie(req);
+        res.json(await qqMusicService.getRecommendPlaylist(cookie));
     }));
 
     router.get("/lyric", asyncHandler(async (req, res) => {
         const { songmid } = req.query;
         if (!songmid) return badRequest(res, "songmid is required");
-        res.json(await qqMusicService.getLyric(songmid as string));
+        res.json(await musicCacheService.getOrCacheLyric(songmid as string));
     }));
 
     router.get("/songlist", asyncHandler(async (req, res) => {
-        const { id, roomId } = req.query;
+        const { id } = req.query;
+        const cookie = getCookie(req);
         if (!id) return badRequest(res, "Songlist ID is required");
-        const room = roomId ? roomService.getRoom(roomId as string) : undefined;
-        if (roomId && !room) return notFound(res, "Room not found");
-        res.json(await qqMusicService.getSonglistDetail(id as string, room?.hostCookie ?? null));
+        res.json(await qqMusicService.getSonglistDetail(id as string, cookie));
     }));
 
     router.get("/radio/categories", asyncHandler(async (_req, res) => {
@@ -162,21 +105,15 @@ export default function createQQMusicRouter(io: Server): Router {
     }));
 
     router.get("/radio/songs", asyncHandler(async (req, res) => {
-        const { roomId, id = "99" } = req.query;
-        const room = roomId ? roomService.getRoom(roomId as string) : undefined;
-        if (roomId && !room) return notFound(res, "Room not found");
-        const cookie = room?.hostCookie ?? null;
-        if (!cookie) return badRequest(res, "Host QQMusic cookie is required for radio songs");
+        const { id = "99" } = req.query;
+        const cookie = getCookie(req);
+        if (!cookie) return badRequest(res, "QQMusic cookie is required for radio songs");
 
-        const result = await qqMusicService.getRadioSongs(cookie, String(id));
+        const result = await qqMusicService.getRadioSongs(cookie as string, String(id));
         const tracks = Array.isArray(result) ? result : extractRadioTracks(result);
         const stations = Array.isArray(result?.stations) ? result.stations : extractRadioStations(result);
 
-        res.json({
-            tracks,
-            stations,
-            data: Array.isArray(result) ? { tracks, stations } : result,
-        });
+        res.json({ tracks, stations, data: Array.isArray(result) ? { tracks, stations } : result });
     }));
 
     router.get("/hot", asyncHandler(async (_req, res) => {
@@ -188,22 +125,10 @@ export default function createQQMusicRouter(io: Server): Router {
     }));
 
     router.get("/qrcode/status", asyncHandler(async (req, res) => {
-        const { qrsig, roomId } = req.query;
-        if (!qrsig) return badRequest(res, "Missing qrsig");
-
+        const { qrsig } = req.query;
+        if (!qrsig) return badRequest(res, "qrsig is required");
         const result = await qqMusicService.checkQrStatus(qrsig as string);
-        let roomState;
-
-        if (result.status === 0 && roomId && result.cookie) {
-            const room = roomService.getRoom(roomId as string);
-            if (room) {
-                roomService.setRoomCookie(room, result.cookie);
-                roomState = roomService.getSafeRoomState(room);
-                io.to(roomId as string).emit("room_state", roomState);
-                logInfo(TAG, "Auto-updated room cookie after QR login", { roomId });
-            }
-        }
-        res.json({ success: true, ...result, room: roomState });
+        res.json({ success: true, ...result });
     }));
 
     return router;

@@ -8,22 +8,63 @@ body,
 
 body {
   margin: 0;
-  background: #09090b;
+  background: var(--color-md-surface);
+  color: var(--color-md-on-surface);
 }
 
 @theme {
-  --color-emerald-500: #10b981;
-  --color-emerald-400: #34d399;
-  --color-zinc-950: #09090b;
-  --color-zinc-900: #18181b;
-  --color-zinc-800: #27272a;
-  --color-zinc-700: #3f3f46;
-  --color-zinc-600: #52525b;
-  --color-zinc-500: #71717a;
-  --color-zinc-400: #a1a1aa;
-  --color-zinc-300: #d4d4d8;
-  --color-zinc-200: #e4e4e7;
-  --color-zinc-100: #f4f4f5;
+  --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  
+  --color-md-surface: #0A080F;
+  --color-md-surface-dim: #07050A;
+  --color-md-surface-container-lowest: #040306;
+  --color-md-surface-container-low: #0F0D15;
+  --color-md-surface-container: #15131C;
+  --color-md-surface-container-high: #201E27;
+  --color-md-surface-container-highest: #2B2933;
+  
+  --color-md-on-surface: #F4EFF6;
+  --color-md-on-surface-variant: #D0C3D6;
+  
+  --color-md-primary: #10B981;
+  --color-md-on-primary: #003820;
+  --color-md-primary-container: #004D2D;
+  --color-md-on-primary-container: #A7F3D0;
+  
+  --color-md-secondary: #34D399;
+  --color-md-on-secondary: #064E3B;
+  --color-md-secondary-container: #065F46;
+  --color-md-on-secondary-container: #D1FAE5;
+  
+  --color-md-tertiary: #60A5FA;
+  --color-md-on-tertiary: #1E3A8A;
+  --color-md-tertiary-container: #1E40AF;
+  --color-md-on-tertiary-container: #DBEAFE;
+  
+  --color-md-error: #F87171;
+  --color-md-error-container: #7F1D1D;
+  --color-md-on-error-container: #FEE2E2;
+  
+  --color-md-outline: #9CA3AF;
+  --color-md-outline-variant: #374151;
+}
+
+@utility glass-panel {
+  background-color: rgba(255, 255, 255, 0.03);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+@utility glass-panel-heavy {
+  background-color: rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(32px);
+  -webkit-backdrop-filter: blur(32px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+@utility glass-border {
+  border-color: rgba(255, 255, 255, 0.05);
 }
 
 @layer utilities {
@@ -44,42 +85,7 @@ body {
   }
 }
 
-@layer components {
 
-  /* --- Glass Panels --- */
-  .glass-panel {
-    @apply bg-zinc-950/60 backdrop-blur-2xl border border-zinc-800/60;
-    -webkit-backdrop-filter: blur(40px);
-  }
-
-  .glass-card {
-    @apply bg-zinc-900/40 backdrop-blur-3xl border border-zinc-800/50 shadow-2xl;
-    -webkit-backdrop-filter: blur(64px);
-  }
-
-  /* --- Buttons --- */
-  .btn-primary {
-    @apply bg-emerald-500 text-zinc-950 font-bold rounded-2xl transition-all active:scale-95 hover:bg-emerald-400 shadow-lg shadow-emerald-500/20 disabled:opacity-50 disabled:active:scale-100;
-  }
-
-  .btn-secondary {
-    @apply bg-zinc-800 text-zinc-300 font-medium rounded-xl border border-zinc-700/30 transition-all hover:bg-zinc-700 hover:text-white active:scale-95;
-  }
-
-  .btn-ghost {
-    @apply text-zinc-400 hover:text-emerald-400 hover:bg-emerald-500/10 rounded-xl transition-all;
-  }
-
-  /* --- Inputs --- */
-  .input-dark {
-    @apply bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-sm transition-all focus:outline-none focus:ring-2 focus:ring-emerald-500/50 placeholder:text-zinc-600;
-  }
-
-  /* --- Lists & Items --- */
-  .list-item-hover {
-    @apply bg-zinc-900/40 hover:bg-zinc-800/60 rounded-xl border border-transparent hover:border-zinc-700/50 transition-all cursor-pointer;
-  }
-}
 
 /* ===== Custom Scrollbar Styling ===== */
 ::-webkit-scrollbar {
@@ -118,6 +124,23 @@ body {
   will-change: transform;
   -webkit-transform: translateZ(0);
   transform: translateZ(0);
+}
+
+/* ===== MD3 Ripple Effect ===== */
+.md-ripple {
+  position: absolute;
+  border-radius: 50%;
+  transform: scale(0);
+  animation: ripple 0.5s ease-out;
+  background-color: rgba(255, 255, 255, 0.12);
+  pointer-events: none;
+}
+
+@keyframes ripple {
+  to {
+    transform: scale(4);
+    opacity: 0;
+  }
 }
 
 /* ===== Reduced Motion: disable heavy animations for accessibility/low-end devices ===== */

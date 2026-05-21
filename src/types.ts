@@ -1,58 +1,44 @@
-export interface User {
-    id: string;
-    name: string;
-}
-
-export interface SongMeta {
-    id: string;
-    songmid: string;
-    songname: string;
-    singer: string;
-    albumname: string;
-    albummid: string;
-    album?: {
-        mid?: string;
-        pmid?: string;
-        id?: number;
-    };
-    requestedBy: string;
-}
-
-export interface RoomPlaybackSong extends SongMeta {
-    playUrl?: string;
-    playQuality?: string | number;
-}
-
-export type Song = SongMeta;
-
-export interface ChatMessage {
-    id: number;
-    type: 'system' | 'user';
-    userName?: string;
-    text: string;
-}
-
-export interface RoomState {
-    id: string;
-    name: string;
-    hostName: string;
-    users: User[];
-    queue: RoomPlaybackSong[];
-    currentSong: RoomPlaybackSong | null;
-    nextSong: RoomPlaybackSong | null;
-    isPlaying: boolean;
-    currentTime: number;
-    syncLeaderId: string;
-    syncLeaderName: string;
-    syncTerm: number;
-    syncVersion: number;
-    syncLeaseUntil: number;
-    hasCookie: boolean;
-    hostQQId: string;
-    chat: ChatMessage[];
-}
-
+/** Lyric line with timestamp */
 export interface LyricLine {
     time: number;
     text: string;
+}
+
+/** Singer can be a string, an array of { name: string }, or unknown from QQ Music API */
+export type SingerField = string | { name: string; id?: number; mid?: string }[];
+
+/** Normalized track data used across the UI */
+export interface Track {
+    id: string;
+    songmid: string;
+    songname: string;
+    singer: SingerField;
+    albummid: string;
+    albumname?: string;
+    interval?: number;
+    playUrl?: string;
+    playQuality?: string | number;
+    /** Extra fields from API responses are preserved via spread */
+    [key: string]: unknown;
+}
+
+/** Normalized playlist entry */
+export interface PlaylistEntry {
+    id: string;
+    playlistId: string;
+    playlistName: string;
+    playlistCover: string;
+    playlistSongCount: number;
+    /** Mapped for UI convenience */
+    name?: string;
+    coverUrl?: string;
+    trackCount?: number;
+    [key: string]: unknown;
+}
+
+/** Radio station */
+export interface RadioStation {
+    id: string | number;
+    title: string;
+    [key: string]: unknown;
 }

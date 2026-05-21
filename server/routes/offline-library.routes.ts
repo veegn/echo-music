@@ -1,7 +1,7 @@
-import fs from "fs";
 import path from "path";
 import { Router, RequestHandler, Request, Response, NextFunction } from "express";
 import * as musicCacheService from "../services/music-cache.service.js";
+import { generateFeed } from "../services/podcast-feed.service.js";
 import { logError } from "../logger.js";
 
 const TAG = "OfflineLibraryRoutes";
@@ -14,6 +14,18 @@ function streamFile(res: any, filePath: string, inline = true) {
             logError(TAG, "Failed to send file", err, { filePath });
         }
     });
+}
+
+function sendFallbackCover(res: Response) {
+    res.setHeader("Content-Type", "image/svg+xml; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.send(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300">
+<rect width="300" height="300" fill="#1f2937"/>
+<circle cx="150" cy="130" r="58" fill="#10b981" opacity=".45"/>
+<path d="M114 195c44 26 85 10 102-28" fill="none" stroke="#d1fae5" stroke-width="14" stroke-linecap="round"/>
+<circle cx="124" cy="122" r="10" fill="#ecfdf5"/>
+<circle cx="176" cy="122" r="10" fill="#ecfdf5"/>
+</svg>`);
 }
 
 function asyncHandler(fn: RequestHandler): RequestHandler {
@@ -66,9 +78,20 @@ export default function createOfflineLibraryRouter(): Router {
     }));
 
     router.get("/cover/:songmid", asyncHandler(async (req, res) => {
-        const filePath = musicCacheService.getCachedCoverFile(String(req.params.songmid));
-        if (!filePath) return res.status(404).json({ error: "Cached cover not found" });
+        const filePath = await musicCacheService.getOrCacheCoverFile(
+            String(req.params.songmid),
+            String(req.query.albummid || ""),
+        );
+        if (!filePath) return sendFallbackCover(res);
         streamFile(res, filePath);
+    }));
+
+    router.get("/lyrics/:songmid", asyncHandler(async (req, res) => {
+        const songmid = String(req.params.songmid || "");
+        if (!songmid) return res.status(400).json({ error: "songmid is required" });
+        const lyric = await musicCacheService.getOrCacheLyric(songmid);
+        res.setHeader("Cache-Control", "public, max-age=86400");
+        res.json(lyric);
     }));
 
     router.post("/tracks/:songmid/recache", asyncHandler(async (req, res) => {
@@ -89,6 +112,27 @@ export default function createOfflineLibraryRouter(): Router {
         if (!job) return res.status(404).json({ error: "Cached tracks not found" });
         return res.status(202).json({ success: true, job });
     }));
+
+    // ── Apple Podcasts RSS Feed ──────────────────────────────────────────
+    router.get("/podcast.xml", (req: Request, res: Response) => {
+        const result = musicCacheService.searchCachedTracksPage("", 1, 10000);
+        const tracks = result.list;
+
+        const baseUrl = `${req.protocol}://${req.get("host")}`;
+
+        const xml = generateFeed(tracks as any, {
+            title: "Echo Music Offline Library",
+            description: "由 QQ Music 缓存歌曲自动生成的 Podcast 订阅源。",
+            author: "Echo Music",
+            link: baseUrl,
+            language: "zh-cn",
+            baseUrl,
+        });
+
+        res.setHeader("Content-Type", "application/rss+xml; charset=utf-8");
+        res.setHeader("Cache-Control", "public, max-age=300");
+        res.send(xml);
+    });
 
     return router;
 }

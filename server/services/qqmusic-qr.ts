@@ -28,7 +28,12 @@ type QrContext = {
     xloginUrl: string;
     cookieDict: Record<string, string>;
     createdAt: number;
+    exchangeInProgress?: boolean;
+    exchangeStartedAt?: number;
+    exchangeResult?: QrStatusResult;
 };
+
+export type QrStatusResult = { status: number; message: string; cookie?: string };
 
 const qrContextMap = new Map<string, QrContext>();
 const QR_CONTEXT_TTL_MS = 10 * 60 * 1000;
@@ -168,6 +173,13 @@ async function exchangeMusicCookies(cookieDict: Record<string, string>): Promise
         code: body?.code,
         hasSetCookie: !!response.headers["set-cookie"]?.length,
     });
+    if (body?.code !== 0) {
+        logWarn(TAG, "login_get_musickey returned non-zero code; final cookie may be incomplete", {
+            code: body?.code,
+            message: body?.message || body?.msg || "",
+            cookieKeys: Object.keys(cookieDict),
+        });
+    }
 
     const fields: Record<string, string | undefined> = {
         qqmusic_key: body?.key || body?.musickey || body?.qqmusic_key,
@@ -291,7 +303,11 @@ async function resolveQimeiH38(cookieDict: Record<string, string>): Promise<void
     }
 
     if (uuid42.length < 32) {
-        logWarn(TAG, "Cannot derive _qimei_h38: uuid42 too short");
+        logWarn(TAG, "Cannot derive _qimei_h38: uuid42 too short", {
+            uuid42Length: uuid42.length,
+            hasFingerprint: !!fingerprint,
+            cookieKeys: Object.keys(cookieDict),
+        });
         return;
     }
 
@@ -360,7 +376,7 @@ export async function getLoginQrCode(): Promise<{ image: string; qrsig: string }
 
 export async function checkQrStatus(
     qrsig: string,
-): Promise<{ status: number; message: string; cookie?: string }> {
+): Promise<QrStatusResult> {
     try {
         cleanupQrContexts();
 
@@ -418,11 +434,38 @@ export async function checkQrStatus(
 
         const statusCode = Number(parts[0]);
         const statusMessage = parts[4];
+        logInfo(TAG, "QR status polled", {
+            status: statusCode,
+            message: statusMessage,
+            hasContext: !!ctx,
+            exchangeInProgress: !!ctx?.exchangeInProgress,
+            hasExchangeResult: !!ctx?.exchangeResult,
+        });
         if (statusCode !== 0) {
             if (statusCode === 65 || statusCode === 67) {
                 qrContextMap.delete(qrsig);
             }
             return { status: statusCode, message: statusMessage };
+        }
+
+        if (ctx?.exchangeResult) {
+            logInfo(TAG, "Returning cached QR exchange result", {
+                hasCookie: !!ctx.exchangeResult.cookie,
+                status: ctx.exchangeResult.status,
+            });
+            return ctx.exchangeResult;
+        }
+
+        if (ctx?.exchangeInProgress) {
+            logWarn(TAG, "QR cookie exchange already in progress; suppressing duplicate exchange", {
+                elapsedMs: Date.now() - (ctx.exchangeStartedAt || Date.now()),
+            });
+            return { status: 68, message: "Cookie exchange in progress, please wait" };
+        }
+
+        if (ctx) {
+            ctx.exchangeInProgress = true;
+            ctx.exchangeStartedAt = Date.now();
         }
 
         logInfo(TAG, "QR scanned, starting cookie exchange", { jumpUrl: parts[2] });
@@ -525,11 +568,32 @@ export async function checkQrStatus(
         delete cookieDict.pt_login_sig;
 
         const finalCookie = serializeCookieMap(cookieDict);
+        if (!cookieDict.qqmusic_key && !cookieDict.qm_keyst) {
+            logWarn(TAG, "QR login completed without qqmusic auth key", {
+                cookieSummary: summarizeCookie(finalCookie),
+                redirectHistory: redirectHistory.slice(0, 12),
+            });
+        }
         logInfo(TAG, "QR login succeeded", summarizeCookie(finalCookie));
-        qrContextMap.delete(qrsig);
 
-        return { status: 0, message: statusMessage, cookie: finalCookie };
+        const result = { status: 0, message: statusMessage, cookie: finalCookie };
+        if (ctx) {
+            ctx.exchangeResult = result;
+            ctx.exchangeInProgress = false;
+            logInfo(TAG, "QR exchange result cached", {
+                elapsedMs: Date.now() - (ctx.exchangeStartedAt || Date.now()),
+                cookieSummary: summarizeCookie(finalCookie),
+            });
+        } else {
+            qrContextMap.delete(qrsig);
+        }
+
+        return result;
     } catch (err) {
+        const ctx = qrContextMap.get(qrsig);
+        if (ctx) {
+            ctx.exchangeInProgress = false;
+        }
         logError(TAG, "checkQrStatus failed", err);
         throw new Error("Failed to check QR status");
     }

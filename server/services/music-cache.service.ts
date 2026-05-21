@@ -15,6 +15,7 @@ const STORAGE_DIR = process.env.ECHO_MUSIC_STORAGE_DIR
 const CACHE_ROOT = path.join(STORAGE_DIR, "music-cache");
 const AUDIO_DIR = path.join(CACHE_ROOT, "audio");
 const COVER_DIR = path.join(CACHE_ROOT, "cover");
+const LYRIC_DIR = path.join(CACHE_ROOT, "lyric");
 const DB_FILE = path.join(CACHE_ROOT, "index.sqlite");
 
 export interface CachedTrackRecord {
@@ -27,6 +28,8 @@ export interface CachedTrackRecord {
     audioSourceUrl: string;
     audioLocalPath: string;
     audioSize: number;
+    /** 音频时长 (秒) */
+    duration: number;
     coverSourceUrl: string;
     coverLocalPath: string;
     requestedBy: string;
@@ -38,6 +41,7 @@ export interface CachedTrackStats {
     totalTracks: number;
     totalAudioSize: number;
     totalCoverSize: number;
+    totalLyricSize: number;
     totalSize: number;
     latestCachedAt: string;
     cacheWritesPaused: boolean;
@@ -81,16 +85,13 @@ let cacheWriteState: CacheWriteState = {
 };
 
 function ensureCacheDirs(): void {
-    for (const dir of [CACHE_ROOT, AUDIO_DIR, COVER_DIR]) {
+    for (const dir of [CACHE_ROOT, AUDIO_DIR, COVER_DIR, LYRIC_DIR]) {
         if (!fs.existsSync(dir)) {
             fs.mkdirSync(dir, { recursive: true });
         }
     }
 }
 
-function scheduleFlush(): void {}
-
-function flushDb(): void {}
 
 function fileExists(filePath: string): boolean {
     return !!filePath && fs.existsSync(filePath);
@@ -128,6 +129,14 @@ function getCoverFilePath(songmid: string, sourceUrl: string): string {
     return path.join(COVER_DIR, `${sanitizeFileSegment(songmid)}.${getCoverExtension(sourceUrl)}`);
 }
 
+function getAlbumCoverFilePath(albummid: string): string {
+    return path.join(COVER_DIR, `album_${sanitizeFileSegment(albummid)}.jpg`);
+}
+
+function getLyricFilePath(songmid: string): string {
+    return path.join(LYRIC_DIR, `${sanitizeFileSegment(songmid)}.json`);
+}
+
 async function safeUnlink(filePath: string): Promise<void> {
     if (!fileExists(filePath)) {
         return;
@@ -157,6 +166,35 @@ function formatSongIntro(song: Song, lyricSnippet = ""): string {
     return lyricSnippet ? `${base} | ${lyricSnippet}` : base;
 }
 
+function formatTextField(value: unknown, fallback: string): string {
+    if (typeof value === "string") {
+        return value.trim() || fallback;
+    }
+    if (typeof value === "number" || typeof value === "bigint" || typeof value === "boolean") {
+        return String(value);
+    }
+    if (Array.isArray(value)) {
+        const text = value
+            .map((item) => {
+                if (typeof item === "string") return item;
+                if (typeof item === "number" || typeof item === "bigint" || typeof item === "boolean") return String(item);
+                if (item && typeof item === "object") {
+                    const objectItem = item as Record<string, unknown>;
+                    return objectItem.name || objectItem.title || objectItem.mid || objectItem.id || "";
+                }
+                return "";
+            })
+            .filter(Boolean)
+            .join(" / ");
+        return text || fallback;
+    }
+    if (value && typeof value === "object") {
+        const objectValue = value as Record<string, unknown>;
+        return formatTextField(objectValue.name || objectValue.title || objectValue.mid || objectValue.id, fallback);
+    }
+    return fallback;
+}
+
 function normalizeTrackTextFields(song: Song, existing?: CachedTrackRecord | null) {
     const runtimeSong = song as Song & {
         album?: {
@@ -166,15 +204,16 @@ function normalizeTrackTextFields(song: Song, existing?: CachedTrackRecord | nul
         };
     };
 
-    const songname = song.songname || existing?.songname || "Unknown Song";
-    const singer = song.singer || existing?.singer || "Unknown Artist";
-    const albumname =
+    const songname = formatTextField(song.songname, existing?.songname || "Unknown Song");
+    const singer = formatTextField(song.singer, existing?.singer || "Unknown Artist");
+    const albumname = formatTextField(
         song.albumname ||
         runtimeSong.album?.title ||
         runtimeSong.album?.name ||
-        existing?.albumname ||
-        "Unknown Album";
-    const requestedBy = song.requestedBy || existing?.requestedBy || "LocalCache";
+        existing?.albumname,
+        "Unknown Album",
+    );
+    const requestedBy = formatTextField(song.requestedBy, existing?.requestedBy || "LocalCache");
 
     return {
         songname,
@@ -185,7 +224,10 @@ function normalizeTrackTextFields(song: Song, existing?: CachedTrackRecord | nul
 }
 
 function getCoverSourceUrl(song: Pick<Song, "albummid" | "album">): string {
-    const albumMid = song.albummid || song.album?.mid || "";
+    return getCoverSourceUrlByAlbumMid(song.albummid || song.album?.mid || "");
+}
+
+function getCoverSourceUrlByAlbumMid(albumMid: string): string {
     return albumMid
         ? `https://y.qq.com/music/photo_new/T002R300x300M000${albumMid}.jpg`
         : "";
@@ -256,11 +298,12 @@ function rowToRecord(row: any[]): CachedTrackRecord {
         audioSourceUrl: String(row[6] || ""),
         audioLocalPath: String(row[7] || ""),
         audioSize: Number(row[8] || 0),
-        coverSourceUrl: String(row[9] || ""),
-        coverLocalPath: String(row[10] || ""),
-        requestedBy: String(row[11] || ""),
-        cachedAt: String(row[12] || ""),
-        lastPlayedAt: String(row[13] || ""),
+        duration: Number(row[9] || 0),
+        coverSourceUrl: String(row[10] || ""),
+        coverLocalPath: String(row[11] || ""),
+        requestedBy: String(row[12] || ""),
+        cachedAt: String(row[13] || ""),
+        lastPlayedAt: String(row[14] || ""),
     };
 }
 
@@ -269,7 +312,8 @@ function queryRows(sql: string, params: unknown[] = []): CachedTrackRecord[] {
         const stmt = db.prepare(sql).raw(true);
         const result = Array.isArray(params) ? stmt.all(...params) : stmt.all(params);
         return (result as any[][]).map(rowToRecord);
-    } catch (e) {
+    } catch (error) {
+        logError(TAG, "Failed to query cached tracks", error, { sql });
         return [];
     }
 }
@@ -298,15 +342,105 @@ async function downloadFile(sourceUrl: string, targetPath: string): Promise<numb
     }
 }
 
-async function resolveLyricSnippet(songmid: string): Promise<string> {
-    try {
-        const lyricData = await qqMusicService.getLyric(songmid);
-        const lyric =
+function getDirectorySize(dir: string): number {
+    if (!fs.existsSync(dir)) return 0;
+    return fs.readdirSync(dir).reduce((sum, file) => {
+        const filePath = path.join(dir, file);
+        try {
+            const stat = fs.statSync(filePath);
+            return sum + (stat.isFile() ? stat.size : 0);
+        } catch {
+            return sum;
+        }
+    }, 0);
+}
+
+function extractLyricPayload(lyricData: any) {
+    return {
+        lyric: String(
             lyricData?.lyric ||
             lyricData?.data?.lyric ||
             lyricData?.response?.lyric ||
-            "";
-        return stripLyricText(String(lyric || ""));
+            "",
+        ),
+        trans: String(
+            lyricData?.trans ||
+            lyricData?.data?.trans ||
+            lyricData?.response?.trans ||
+            "",
+        ),
+    };
+}
+
+export async function getOrCacheLyric(songmid: string): Promise<{ lyric: string; trans: string; cached: boolean }> {
+    if (!songmid) return { lyric: "", trans: "", cached: false };
+    ensureCacheDirs();
+    const lyricPath = getLyricFilePath(songmid);
+    if (fileExists(lyricPath)) {
+        try {
+            const cached = JSON.parse(await fs.promises.readFile(lyricPath, "utf8"));
+            return {
+                lyric: String(cached.lyric || ""),
+                trans: String(cached.trans || ""),
+                cached: true,
+            };
+        } catch (error) {
+            logWarn(TAG, "Failed to read cached lyric", { songmid, message: (error as Error)?.message });
+        }
+    }
+
+    const lyricData = await qqMusicService.getLyric(songmid);
+    const payload = extractLyricPayload(lyricData);
+    try {
+        await fs.promises.writeFile(
+            lyricPath,
+            JSON.stringify({ ...payload, songmid, cachedAt: nowIso() }),
+            "utf8",
+        );
+        logInfo(TAG, "Cached lyric file", { songmid, lyricPath });
+    } catch (error) {
+        if (isNoSpaceError(error)) {
+            pauseCacheWrites(error);
+        }
+        logWarn(TAG, "Failed to cache lyric file", { songmid, message: (error as Error)?.message });
+    }
+    return { ...payload, cached: false };
+}
+
+export async function getOrCacheCoverFile(songmid: string, albummid = ""): Promise<string | null> {
+    const existing = songmid ? getCachedCoverFile(songmid) : null;
+    if (existing) return existing;
+    if (!albummid) return null;
+
+    ensureCacheDirs();
+    const coverPath = getAlbumCoverFilePath(albummid);
+    if (fileExists(coverPath)) return coverPath;
+
+    const coverSourceUrl = getCoverSourceUrlByAlbumMid(albummid);
+    if (!coverSourceUrl) return null;
+
+    try {
+        await downloadFile(coverSourceUrl, coverPath);
+        logInfo(TAG, "Cached album cover file", { songmid, albummid, coverPath });
+        return coverPath;
+    } catch (error) {
+        if (isNoSpaceError(error)) {
+            pauseCacheWrites(error);
+        }
+        logWarn(TAG, "Failed to cache album cover file", {
+            songmid,
+            albummid,
+            coverSourceUrl,
+            message: (error as Error)?.message,
+        });
+        return null;
+    }
+}
+
+async function resolveLyricSnippet(songmid: string): Promise<string> {
+    try {
+        const lyricData = await getOrCacheLyric(songmid);
+        return stripLyricText(lyricData.lyric);
     } catch (error) {
         logWarn(TAG, "Failed to fetch lyric snippet", { songmid, message: (error as Error)?.message });
         return "";
@@ -377,6 +511,7 @@ async function performCacheSong(song: Song, audioUrl: string): Promise<void> {
         audioSourceUrl: audioUrl,
         audioLocalPath: audioPath,
         audioSize,
+        duration: Number((song as any).interval || existing?.duration || 0),
         coverSourceUrl,
         coverLocalPath: fileExists(coverPath) ? coverPath : "",
         requestedBy: normalized.requestedBy,
@@ -500,13 +635,14 @@ async function runNextJob(): Promise<void> {
 }
 
 function upsertRecord(record: CachedTrackRecord): void {
+    const textValue = (value: unknown, fallback = "") => formatTextField(value, fallback);
     db.prepare(
         `INSERT INTO cached_tracks (
             songmid, songname, singer, albumname, albummid, intro,
-            audio_source_url, audio_local_path, audio_size,
+            audio_source_url, audio_local_path, audio_size, duration,
             cover_source_url, cover_local_path, requested_by,
             cached_at, last_played_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(songmid) DO UPDATE SET
             songname=excluded.songname,
             singer=excluded.singer,
@@ -516,26 +652,28 @@ function upsertRecord(record: CachedTrackRecord): void {
             audio_source_url=excluded.audio_source_url,
             audio_local_path=excluded.audio_local_path,
             audio_size=excluded.audio_size,
+            duration=excluded.duration,
             cover_source_url=excluded.cover_source_url,
             cover_local_path=excluded.cover_local_path,
             requested_by=excluded.requested_by,
             cached_at=excluded.cached_at,
             last_played_at=excluded.last_played_at`
     ).run(
-        record.songmid ?? "",
-        record.songname ?? "",
-        record.singer ?? "",
-        record.albumname ?? "",
-        record.albummid ?? "",
-        record.intro ?? "",
-        record.audioSourceUrl ?? "",
-        record.audioLocalPath ?? "",
+        textValue(record.songmid),
+        textValue(record.songname),
+        textValue(record.singer),
+        textValue(record.albumname),
+        textValue(record.albummid),
+        textValue(record.intro),
+        textValue(record.audioSourceUrl),
+        textValue(record.audioLocalPath),
         record.audioSize ?? 0,
-        record.coverSourceUrl ?? "",
-        record.coverLocalPath ?? "",
-        record.requestedBy ?? "",
-        record.cachedAt ?? "",
-        record.lastPlayedAt ?? ""
+        record.duration ?? 0,
+        textValue(record.coverSourceUrl),
+        textValue(record.coverLocalPath),
+        textValue(record.requestedBy),
+        textValue(record.cachedAt),
+        textValue(record.lastPlayedAt)
     );
 }
 
@@ -551,6 +689,7 @@ function createSchema(): void {
             audio_source_url TEXT NOT NULL,
             audio_local_path TEXT NOT NULL,
             audio_size INTEGER NOT NULL DEFAULT 0,
+            duration INTEGER NOT NULL DEFAULT 0,
             cover_source_url TEXT NOT NULL,
             cover_local_path TEXT NOT NULL,
             requested_by TEXT NOT NULL,
@@ -562,6 +701,12 @@ function createSchema(): void {
         CREATE INDEX IF NOT EXISTS idx_cached_tracks_singer ON cached_tracks(singer);
         CREATE INDEX IF NOT EXISTS idx_cached_tracks_albumname ON cached_tracks(albumname);
     `);
+    // Migration: add duration column to existing databases
+    try {
+        db.exec(`ALTER TABLE cached_tracks ADD COLUMN duration INTEGER NOT NULL DEFAULT 0`);
+    } catch {
+        // Column already exists – ignore
+    }
 }
 
 ensureCacheDirs();
@@ -570,16 +715,22 @@ db = new Database(DB_FILE);
 db.pragma('journal_mode = WAL');
 createSchema();
 
-process.on("beforeExit", () => {
+export function shutdown(): void {
     try {
-        flushDb();
+        if (db?.open) {
+            db.close();
+        }
     } catch (error) {
         if (isNoSpaceError(error)) {
             pauseCacheWrites(error);
         } else {
-            logError(TAG, "Failed to flush sqlite cache before exit", error);
+            logError(TAG, "Failed to close sqlite cache", error);
         }
     }
+}
+
+process.on("beforeExit", () => {
+    shutdown();
 });
 
 export async function cachePlayedSong(song: Song, audioUrl: string): Promise<void> {
@@ -601,6 +752,7 @@ export function enqueueRecacheTrack(songmid: string): CacheJobInfo | null {
     return enqueueJob("recache", songmid, async () => {
         await safeUnlink(record.audioLocalPath);
         await safeUnlink(record.coverLocalPath);
+        await safeUnlink(getLyricFilePath(songmid));
 
         const song: Song = {
             id: songmid,
@@ -633,12 +785,12 @@ async function deleteTracks(songmids: string[]): Promise<number> {
 
         await safeUnlink(record.audioLocalPath);
         await safeUnlink(record.coverLocalPath);
+        await safeUnlink(getLyricFilePath(songmid));
         db.prepare("DELETE FROM cached_tracks WHERE songmid = ?").run(songmid);
         removedCount += 1;
     }
 
     if (removedCount > 0) {
-        scheduleFlush();
         resumeCacheWrites("cache files deleted");
     }
 
@@ -678,19 +830,15 @@ export function enqueueDeleteTracks(songmids: string[]): CacheJobInfo | null {
 }
 
 export function getCachedTrackStats(): CachedTrackStats {
-    const row = db.prepare(`
-        SELECT
-            COUNT(*) AS total_tracks,
-            COALESCE(SUM(audio_size), 0) AS total_audio_size,
-            COALESCE(MAX(cached_at), '') AS latest_cached_at
-        FROM cached_tracks
-    `).raw(true).get() as any[] || [0, 0, ""];
-    const totalTracks = Number(row[0] || 0);
-    const totalAudioSize = Number(row[1] || 0);
-    const latestCachedAt = String(row[2] || "");
+    const playableRows = queryRows("SELECT * FROM cached_tracks")
+        .filter((record) => fileExists(record.audioLocalPath));
+    const totalTracks = playableRows.length;
+    const totalAudioSize = playableRows.reduce((sum, record) => sum + Number(record.audioSize || 0), 0);
+    const latestCachedAt = playableRows.reduce((latest, record) => (
+        record.cachedAt > latest ? record.cachedAt : latest
+    ), "");
 
-    const coverRows = queryRows("SELECT * FROM cached_tracks");
-    const totalCoverSize = coverRows.reduce((sum, record) => {
+    const totalCoverSize = playableRows.reduce((sum, record) => {
         if (!fileExists(record.coverLocalPath)) return sum;
         try {
             return sum + fs.statSync(record.coverLocalPath).size;
@@ -698,12 +846,14 @@ export function getCachedTrackStats(): CachedTrackStats {
             return sum;
         }
     }, 0);
+    const totalLyricSize = getDirectorySize(LYRIC_DIR);
 
     return {
         totalTracks,
         totalAudioSize,
         totalCoverSize,
-        totalSize: totalAudioSize + totalCoverSize,
+        totalLyricSize,
+        totalSize: totalAudioSize + totalCoverSize + totalLyricSize,
         latestCachedAt,
         cacheWritesPaused: cacheWriteState.writesPaused,
         cacheWriteError: cacheWriteState.error,
@@ -718,7 +868,7 @@ export function searchCachedTracks(query = "") {
 export function searchCachedTracksPage(query = "", page = 1, pageSize = 20): CachedTrackQueryResult {
     const q = query.trim().toLowerCase();
     const normalizedPage = Math.max(1, Number(page) || 1);
-    const normalizedPageSize = Math.min(100, Math.max(1, Number(pageSize) || 20));
+    const normalizedPageSize = Math.min(10000, Math.max(1, Number(pageSize) || 20));
     const offset = (normalizedPage - 1) * normalizedPageSize;
     const filters = q
         ? [`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`]
@@ -730,24 +880,20 @@ export function searchCachedTracksPage(query = "", page = 1, pageSize = 20): Cac
                 OR lower(intro) LIKE ?`
         : "";
 
-    const totalResult = db.prepare(`SELECT COUNT(*) FROM cached_tracks ${whereClause}`).raw(true).get(...filters) as any[];
-    const total = Number(totalResult?.[0] || 0);
-
-    const records = queryRows(
+    const matchingRecords = queryRows(
         `SELECT * FROM cached_tracks
          ${whereClause}
-         ORDER BY last_played_at DESC
-         LIMIT ? OFFSET ?`,
-        [...filters, normalizedPageSize, offset],
-    );
+         ORDER BY last_played_at DESC`,
+        filters,
+    ).filter((record) => fileExists(record.audioLocalPath));
 
-    const list = records
-        .filter((record) => fileExists(record.audioLocalPath))
+    const list = matchingRecords
+        .slice(offset, offset + normalizedPageSize)
         .map(toPublicRecord);
 
     return {
         list,
-        total,
+        total: matchingRecords.length,
         page: normalizedPage,
         pageSize: normalizedPageSize,
     };

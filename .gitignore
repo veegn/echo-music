@@ -13,3 +13,7 @@ server/test-storage/
 .codex/
 .playwright-cli/
 output/
+.claude/
+tmpclaude-*
+vendor.chunk.*.js
+packages/qq-music-api/tests/cassettes/*

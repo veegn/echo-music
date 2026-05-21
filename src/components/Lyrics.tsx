@@ -35,8 +35,13 @@ export default function Lyrics({ songmid, currentTime }: { songmid: string; curr
             return;
         }
         setLoading(true);
-        fetch(`/api/qqmusic/lyric?songmid=${songmid}`)
-            .then(res => res.json())
+        fetch(`/api/offline-library/lyrics/${encodeURIComponent(songmid)}`)
+            .then(res => {
+                if (!res.ok || !res.headers.get('content-type')?.includes('application/json')) {
+                    return { lyric: '' };
+                }
+                return res.json();
+            })
             .then(data => {
                 if (data.lyric) {
                     setLyrics(parseLyrics(data.lyric));
@@ -68,15 +73,15 @@ export default function Lyrics({ songmid, currentTime }: { songmid: string; curr
         }
     }, [activeIndex]);
 
-    if (loading) return <div className="text-zinc-500 text-sm h-32 flex items-center justify-center">加载歌词...</div>;
-    if (lyrics.length === 0) return <div className="text-zinc-500 text-sm h-32 flex items-center justify-center">暂无歌词</div>;
+    if (loading) return <div className="text-md-on-surface-variant text-[15px] h-32 flex items-center justify-center font-medium">加载歌词...</div>;
+    if (lyrics.length === 0) return <div className="text-md-on-surface-variant text-[15px] h-32 flex items-center justify-center font-medium">暂无歌词</div>;
 
     return (
         <div
-            className="h-48 w-full px-4 relative mb-8 group overflow-hidden"
+            className="h-full w-full px-4 relative mb-4 group overflow-hidden"
             style={{
-                maskImage: 'linear-gradient(to bottom, transparent, black 20%, black 80%, transparent)',
-                WebkitMaskImage: 'linear-gradient(to bottom, transparent, black 20%, black 80%, transparent)'
+                maskImage: 'linear-gradient(to bottom, transparent, black 15%, black 85%, transparent)',
+                WebkitMaskImage: 'linear-gradient(to bottom, transparent, black 15%, black 85%, transparent)'
             }}
         >
             <div
@@ -84,18 +89,20 @@ export default function Lyrics({ songmid, currentTime }: { songmid: string; curr
                 ref={containerRef}
                 style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
             >
-                {/* Hide scrollbar for Chrome/Safari using Tailwind via separate css or inline pseudo is hard, using scrollbar-hide plugin or basic inline styles */}
                 <style>{`
                     .lyrics-container::-webkit-scrollbar { display: none; }
                 `}</style>
-                <div className="py-20 space-y-6 text-center lyrics-container" ref={scrollRef}>
+                <div className="py-24 space-y-6 text-center lyrics-container" ref={scrollRef}>
                     {lyrics.map((line, i) => (
                         <div
                             key={i}
-                            className={`transition-all duration-500 cursor-pointer ${i === activeIndex
-                                ? 'text-white font-bold text-lg scale-110 opacity-100 drop-shadow-[0_0_10px_rgba(255,255,255,0.3)]'
-                                : 'text-zinc-400/80 text-sm hover:text-white/80 opacity-60 hover:scale-105'
+                            className={`transition-all duration-[400ms] ease-out cursor-pointer select-none ${i === activeIndex
+                                ? 'text-md-primary font-bold text-[22px] scale-105 opacity-100'
+                                : 'text-md-on-surface-variant text-[16px] hover:text-md-on-surface/80 opacity-40 hover:opacity-80 hover:scale-[1.02]'
                                 }`}
+                            style={i === activeIndex ? {
+                                textShadow: '0 0 20px rgba(16, 185, 129, 0.4)'
+                            } : undefined}
                         >
                             {line.text}
                         </div>
