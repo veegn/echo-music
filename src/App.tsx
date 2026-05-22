@@ -126,7 +126,7 @@ export default function App() {
           {tab === 'panel' && (
             <motion.div key="panel" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex-1 flex flex-col min-h-0 bg-transparent">
               <header className="shrink-0 h-16 flex items-center px-6 lg:px-8 border-b border-white/5 bg-white/2">
-                <h2 className="text-xl font-medium tracking-tight">在线电台</h2>
+                <h2 className="text-xl font-medium tracking-tight">电台</h2>
               </header>
               <div className="flex-1 overflow-hidden">
                 <MusicPanel isHost={!!cookie} />
