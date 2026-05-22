@@ -1,66 +1,62 @@
-import type { MutableRefObject } from 'react';
-import { useRef, useEffect } from 'react';
+import { useEffect } from 'react';
 import type { SongInfo } from '../store';
 
 interface UsePlayerPollingOptions {
   clientId: string;
-  playSong: (song: SongInfo) => void;
   setCurrentSong: (song: SongInfo | null) => void;
-  setPlayUrl: (url: string) => void;
-  cookieRef: MutableRefObject<string>;
-  offlineTracks: MutableRefObject<SongInfo[]>;
   onStatus?: (data: any) => boolean;
+  fast?: boolean;
 }
 
 /**
- * Polls /api/player/status every 5 seconds. On first poll with no
- * current song and no cookie, auto-starts random offline playback.
+ * Polls /api/player/status every 5 seconds and syncs visible song state.
+ * Audio playback is intentionally gated behind a local user gesture.
  */
 export function usePlayerPolling({
   clientId,
-  playSong,
   setCurrentSong,
-  setPlayUrl,
-  cookieRef,
-  offlineTracks,
   onStatus,
+  fast = false,
 }: UsePlayerPollingOptions) {
-  const hasAutoPlayed = useRef(false);
-
   useEffect(() => {
+    const applyStatus = (data: any) => {
+      if (onStatus?.(data)) return;
+      if (data.currentSong) {
+        setCurrentSong(data.currentSong);
+      } else {
+        setCurrentSong(null);
+      }
+    };
+
     const poll = async () => {
       try {
         const res = await fetch('/api/player/status', {
           headers: { 'X-Echo-Client-Id': clientId },
         });
         const data = await res.json();
-        if (onStatus?.(data)) return;
-        if (data.currentSong) {
-          setCurrentSong(data.currentSong);
-          if (data.currentSong.playUrl) {
-            setPlayUrl(data.currentSong.playUrl);
-          }
-          hasAutoPlayed.current = true;
-        } else if (!cookieRef.current && !hasAutoPlayed.current) {
-          hasAutoPlayed.current = true;
-          if (offlineTracks.current.length > 0) {
-            const track = offlineTracks.current[Math.floor(Math.random() * offlineTracks.current.length)];
-            playSong(track);
-          } else {
-            const offRes = await fetch('/api/offline-library/tracks?page=1&pageSize=100');
-            const offData = await offRes.json();
-            if (offData.list && offData.list.length > 0) {
-              const track = offData.list[Math.floor(Math.random() * offData.list.length)];
-              playSong(track);
-            }
-          }
-        }
+        applyStatus(data);
       } catch (error) {
         console.warn('Failed to poll player status', error);
       }
     };
+
+    let events: EventSource | null = null;
+    if (typeof EventSource !== 'undefined') {
+      events = new EventSource(`/api/player/events?clientId=${encodeURIComponent(clientId)}`);
+      events.addEventListener('status', (event) => {
+        try {
+          applyStatus(JSON.parse((event as MessageEvent).data));
+        } catch (error) {
+          console.warn('Failed to parse player event', error);
+        }
+      });
+    }
+
     poll();
-    const t = setInterval(poll, 5000);
-    return () => clearInterval(t);
-  }, [clientId, playSong, setCurrentSong, setPlayUrl, cookieRef, offlineTracks, onStatus]);
+    const t = setInterval(poll, fast ? 3000 : 10000);
+    return () => {
+      events?.close();
+      clearInterval(t);
+    };
+  }, [clientId, fast, setCurrentSong, onStatus]);
 }

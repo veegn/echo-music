@@ -19,6 +19,7 @@ type OfflineTrack = {
   cachedAt: string;
   lastPlayedAt: string;
   audioSize: number;
+  audioQuality: string;
   audioUrl: string;
   coverUrl: string;
 };
@@ -32,6 +33,7 @@ type OfflineLibraryStats = {
   cacheWritesPaused: boolean;
   cacheWriteError: string;
   cacheWriteUpdatedAt: string;
+  cacheLimit?: number;
 };
 
 type OfflineTrackListResponse = {
@@ -305,6 +307,47 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
     }
   };
 
+  const handleRefreshLibrary = async () => {
+    setBusy("refresh");
+    try {
+      const res = await fetch("/api/offline-library/refresh", {
+        method: "POST",
+      });
+      const data: { error?: string; job?: CacheJobInfo } = await res.json();
+      if (!res.ok || !data?.job?.id) {
+        throw new Error(data?.error || "启动曲库刷新任务失败");
+      }
+
+      const job = await waitForCacheJob(data.job.id);
+      if (job.status === "failed") {
+        throw new Error(job.error || "曲库刷新任务失败");
+      }
+
+      await loadTracks();
+      await loadStats();
+    } catch (error) {
+      window.alert((error as Error).message || "刷新曲库失败");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleSetCacheLimit = async (limitBytes: number) => {
+    try {
+      const res = await fetch("/api/offline-library/settings", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ maxCacheSize: limitBytes }),
+      });
+      if (!res.ok) throw new Error("设置缓存上限失败");
+      await loadStats();
+    } catch (error) {
+      window.alert((error as Error).message || "设置缓存上限失败");
+    }
+  };
+
   return (
     <div className="absolute inset-0 z-10 flex flex-col bg-[#0A080F]/95 text-md-on-surface overflow-hidden">
       {/* Dynamic Glowing Ambient Mesh Background */}
@@ -384,18 +427,20 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
                   </div>
                   <div className="space-y-4">
                     <motion.button
-                      onClick={() => {
-                        void loadTracks();
-                        void loadStats();
-                      }}
-                      whileHover={{ scale: 1.01 }}
-                      whileTap={{ scale: 0.99 }}
-                      className="w-full rounded-2xl bg-md-primary/10 border border-md-primary/20 hover:bg-md-primary/20 text-md-primary px-4 py-3.5 text-left transition-colors flex items-start gap-3.5 cursor-pointer shadow-sm"
+                      onClick={() => void handleRefreshLibrary()}
+                      disabled={busy !== null}
+                      whileHover={busy === null ? { scale: 1.01 } : {}}
+                      whileTap={busy === null ? { scale: 0.99 } : {}}
+                      className="w-full rounded-2xl bg-md-primary/10 border border-md-primary/20 hover:bg-md-primary/20 text-md-primary px-4 py-3.5 text-left transition-colors flex items-start gap-3.5 cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      <RefreshCw className="h-5 w-5 shrink-0 mt-0.5 text-md-primary" />
+                      <RefreshCw className={`h-5 w-5 shrink-0 mt-0.5 text-md-primary ${busy === "refresh" ? "animate-spin" : ""}`} />
                       <div>
-                        <div className="font-bold text-[14px]">刷新曲库索引</div>
-                        <div className="text-[12px] text-md-on-surface-variant/80 mt-0.5 font-medium">重新读取离线缓存目录和统计信息</div>
+                        <div className="font-bold text-[14px]">
+                          {busy === "refresh" ? "正在刷新并校验缓存..." : "刷新曲库索引"}
+                        </div>
+                        <div className="text-[12px] text-md-on-surface-variant/80 mt-0.5 font-medium">
+                          {busy === "refresh" ? "检查歌词和封面文件，恢复缺失的缓存..." : "重新读取离线缓存目录并校验歌词封面"}
+                        </div>
                       </div>
                     </motion.button>
 
@@ -410,6 +455,29 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
                           <div className="text-[12px] text-md-error/85 font-medium mt-0.5">空间不足</div>
                         </div>
                       )}
+                    </div>
+
+                    <div className="rounded-2xl border border-white/5 bg-white/3 px-4 py-3.5 flex items-center justify-between">
+                      <div>
+                        <div className="text-[13px] font-bold text-md-on-surface">缓存上限</div>
+                        <div className="text-[12px] text-md-on-surface-variant/80 font-medium mt-0.5">达到上限后不再写入新缓存</div>
+                      </div>
+                      <div>
+                        <select
+                          value={stats?.cacheLimit ?? 0}
+                          onChange={(e) => void handleSetCacheLimit(Number(e.target.value))}
+                          disabled={busy !== null}
+                          className="bg-[#15111E] border border-white/10 text-md-on-surface rounded-xl px-3 py-1.5 text-xs outline-none focus:border-md-primary/60 cursor-pointer transition-colors hover:bg-[#1E1929] disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <option value={0}>无限制</option>
+                          <option value={500 * 1024 * 1024}>500 MB</option>
+                          <option value={1024 * 1024 * 1024}>1 GB</option>
+                          <option value={2 * 1024 * 1024 * 1024}>2 GB</option>
+                          <option value={5 * 1024 * 1024 * 1024}>5 GB</option>
+                          <option value={10 * 1024 * 1024 * 1024}>10 GB</option>
+                          <option value={20 * 1024 * 1024 * 1024}>20 GB</option>
+                        </select>
+                      </div>
                     </div>
                   </div>
                 </div>

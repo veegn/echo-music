@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Music, Library, X, Copy, Check, Settings, Radio } from 'lucide-react';
 import { useStore } from './store';
@@ -6,6 +6,7 @@ import Player from './components/Player';
 import MusicPanel from './components/MusicPanel';
 import OfflineLibrary from './components/OfflineLibrary';
 import CookieDialog from './components/dialogs/CookieDialog';
+import { extractQQMusicUin } from './utils/qqMusicCookie';
 
 type Tab = 'player' | 'library' | 'panel';
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
@@ -18,6 +19,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [copied, setCopied] = useState(false);
   const podcastUrl = `${window.location.origin}/api/offline-library/podcast.xml`;
+  const authorizedQQ = useMemo(() => extractQQMusicUin(cookie), [cookie]);
 
   // MD3 ripple effect helper
   const handleRipple = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -209,6 +211,14 @@ export default function App() {
                       {cookie ? '已绑定' : '未绑定'}
                     </span>
                   </div>
+                  {cookie && (
+                    <div className="mb-4 rounded-2xl bg-md-surface-container-lowest border border-md-outline-variant/20 px-4 py-3">
+                      <div className="text-[12px] text-md-on-surface-variant mb-1">当前授权 QQ 号</div>
+                      <div className="text-[15px] font-medium text-md-on-surface truncate">
+                        {authorizedQQ || '未能从 Cookie 中识别'}
+                      </div>
+                    </div>
+                  )}
                   <button onClick={() => { setShowCookie(true); setShowSettings(false); }} className="w-full py-3 rounded-full bg-md-secondary-container hover:bg-md-secondary-container/80 text-md-on-secondary-container font-medium text-sm transition-colors flex items-center justify-center gap-2">
                     {cookie ? '更换 Cookie' : '绑定 QQ 音乐 Cookie'}
                   </button>

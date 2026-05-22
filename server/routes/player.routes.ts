@@ -22,8 +22,31 @@ function asyncHandler(fn: (req: Request, res: Response) => Promise<void>) {
 }
 
 function getClientId(req: Request): string {
-    const clientId = String(req.get("x-echo-client-id") || "default");
+    const clientId = String(req.get("x-echo-client-id") || req.query.clientId || "default");
     return SAFE_CLIENT_ID_RE.test(clientId) ? clientId : "default";
+}
+
+function buildStatusPayload(clientId: string) {
+    const ownSong = playbackService.getCurrentSong(clientId);
+    const publicSong = playbackService.getPublicCurrentSong();
+    const song = publicSong || ownSong;
+    const isOwnPublicSong = Boolean(
+        ownSong?.playUrl &&
+        song?.songmid &&
+        ownSong.songmid === song.songmid &&
+        ownSong.playUrl === song.playUrl,
+    );
+
+    return {
+        clientId,
+        currentSong: song,
+        playing: isOwnPublicSong,
+        previewOnly: !isOwnPublicSong && !!song,
+        roomSeq: song?.roomSeq ?? 0,
+        roomStartedAt: song?.roomStartedAt ?? 0,
+        serverTime: Date.now(),
+        presence: playbackService.getPresenceStats(),
+    };
 }
 
 export default function createPlayerRouter(): Router {
@@ -35,12 +58,41 @@ export default function createPlayerRouter(): Router {
      */
     router.get("/status", (req: Request, res: Response) => {
         const clientId = getClientId(req);
-        const song = playbackService.getCurrentSong(clientId);
+        res.json(buildStatusPayload(clientId));
+    });
 
-        res.json({
-            clientId,
-            currentSong: song,
-            playing: !!song?.playUrl,
+    router.post("/heartbeat", (req: Request, res: Response) => {
+        const clientId = getClientId(req);
+        playbackService.updateClientPresence(clientId, {
+            listening: Boolean(req.body?.listening),
+            previewOnly: Boolean(req.body?.previewOnly),
+        });
+        res.json({ success: true, presence: playbackService.getPresenceStats() });
+    });
+
+    router.get("/events", (req: Request, res: Response) => {
+        const clientId = getClientId(req);
+        res.setHeader("Content-Type", "text/event-stream");
+        res.setHeader("Cache-Control", "no-cache, no-transform");
+        res.setHeader("Connection", "keep-alive");
+        res.flushHeaders?.();
+
+        const sendStatus = () => {
+            res.write(`event: status\n`);
+            res.write(`data: ${JSON.stringify(buildStatusPayload(clientId))}\n\n`);
+        };
+
+        sendStatus();
+        const unsubscribe = playbackService.subscribeRoomEvents(sendStatus);
+        const keepAlive = setInterval(() => {
+            res.write(`event: ping\n`);
+            res.write(`data: ${JSON.stringify({ serverTime: Date.now() })}\n\n`);
+        }, 25000);
+
+        req.on("close", () => {
+            unsubscribe();
+            clearInterval(keepAlive);
+            res.end();
         });
     });
 

@@ -6,6 +6,7 @@ import * as qqMusicService from "./qqmusic.service.js";
 const TAG = "PlaybackService";
 const SESSION_IDLE_TTL_MS = 12 * 60 * 60 * 1000;
 const SESSION_PRUNE_INTERVAL_MS = 10 * 60 * 1000;
+const PRESENCE_TTL_MS = 30 * 1000;
 
 interface PlaybackSession {
     currentSong: RoomPlaybackSong | null;
@@ -16,6 +17,19 @@ interface PlaybackSession {
 const DEFAULT_CLIENT_ID = "default";
 const sessions = new Map<string, PlaybackSession>();
 let lastSessionPruneAt = 0;
+let publicCurrentSong: RoomPlaybackSong | null = null;
+let publicCurrentOwnerClientId = "";
+let publicCurrentSeq = 0;
+
+type RoomEventListener = () => void;
+type ClientPresence = {
+    lastSeenAt: number;
+    listening: boolean;
+    previewOnly: boolean;
+};
+
+const roomEventListeners = new Set<RoomEventListener>();
+const clientPresence = new Map<string, ClientPresence>();
 
 export type ResolvePlaybackResult =
     | { ok: true; playUrl: string }
@@ -52,9 +66,76 @@ export function getCurrentSong(clientId = DEFAULT_CLIENT_ID): RoomPlaybackSong |
     return getSession(clientId).currentSong;
 }
 
+function emitRoomEvent(): void {
+    for (const listener of roomEventListeners) {
+        try {
+            listener();
+        } catch (error) {
+            logWarn(TAG, "Room event listener failed", { message: (error as Error)?.message });
+        }
+    }
+}
+
+export function subscribeRoomEvents(listener: RoomEventListener): () => void {
+    roomEventListeners.add(listener);
+    return () => roomEventListeners.delete(listener);
+}
+
+function prunePresence(): void {
+    const now = Date.now();
+    for (const [clientId, presence] of clientPresence) {
+        if (now - presence.lastSeenAt > PRESENCE_TTL_MS) {
+            clientPresence.delete(clientId);
+        }
+    }
+}
+
+export function updateClientPresence(
+    clientId = DEFAULT_CLIENT_ID,
+    state: { listening?: boolean; previewOnly?: boolean } = {},
+): void {
+    prunePresence();
+    clientPresence.set(clientId || DEFAULT_CLIENT_ID, {
+        lastSeenAt: Date.now(),
+        listening: Boolean(state.listening),
+        previewOnly: Boolean(state.previewOnly),
+    });
+    emitRoomEvent();
+}
+
+export function getPresenceStats() {
+    prunePresence();
+    const values = Array.from(clientPresence.values());
+    return {
+        online: values.length,
+        listening: values.filter((item) => item.listening).length,
+        previewing: values.filter((item) => !item.listening && item.previewOnly).length,
+    };
+}
+
+export function getPublicCurrentSong(): RoomPlaybackSong | null {
+    return publicCurrentSong;
+}
+
+function publishPublicCurrentSong(clientId: string, song: RoomPlaybackSong): void {
+    publicCurrentSeq += 1;
+    const now = Date.now();
+    song.roomSeq = publicCurrentSeq;
+    song.roomStartedAt = now;
+    publicCurrentSong = { ...song };
+    publicCurrentOwnerClientId = clientId || DEFAULT_CLIENT_ID;
+    emitRoomEvent();
+}
+
 export function clearCurrentSong(clientId = DEFAULT_CLIENT_ID): void {
     const session = getSession(clientId);
     session.currentRequestSeq += 1;
+    if (publicCurrentOwnerClientId === (clientId || DEFAULT_CLIENT_ID)) {
+        publicCurrentSong = null;
+        publicCurrentOwnerClientId = "";
+        publicCurrentSeq += 1;
+        emitRoomEvent();
+    }
     session.currentSong = null;
 }
 
@@ -111,6 +192,7 @@ export async function resolveDirectPlayback(
             session.currentSong.sourceUrl = `/api/offline-library/audio/${songmid}`;
             session.currentSong.playQuality = "local-cache";
             session.currentSong.playUrl = session.currentSong.sourceUrl;
+            publishPublicCurrentSong(clientId, session.currentSong);
 
             logInfo(TAG, "Using local cache for playback", {
                 clientId,
@@ -143,6 +225,7 @@ export async function resolveDirectPlayback(
         session.currentSong.sourceUrl = playableUrl;
         session.currentSong.playQuality = quality ?? undefined;
         session.currentSong.playUrl = playableUrl;
+        publishPublicCurrentSong(clientId, session.currentSong);
 
         logInfo(TAG, "Resolved direct playback URL", {
             clientId,

@@ -1,6 +1,6 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { motion } from 'framer-motion';
-import { Music, Play, Pause, SkipForward, Volume2, Loader2 } from 'lucide-react';
+import { Music, Play, Pause, SkipForward, Loader2 } from 'lucide-react';
 import { useStore } from '../store';
 import type { SongInfo } from '../store';
 import { useAudioPlayer } from '../hooks/useAudioPlayer';
@@ -15,7 +15,14 @@ interface PlayerProps {
   setActiveTab: (tab: 'player' | 'panel' | 'library') => void;
 }
 
+interface RoomPresence {
+  online: number;
+  listening: number;
+  previewing: number;
+}
+
 const STREAM_SWITCH_COUNTDOWN_SECONDS = 4;
+const ROOM_STATUS_HINT_MS = 3200;
 const FALLBACK_COVER =
   'data:image/svg+xml;utf8,' +
   encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><rect width="300" height="300" fill="#1f2937"/><circle cx="150" cy="130" r="58" fill="#10b981" opacity=".45"/><path d="M114 195c44 26 85 10 102-28" fill="none" stroke="#d1fae5" stroke-width="14" stroke-linecap="round"/><circle cx="124" cy="122" r="10" fill="#ecfdf5"/><circle cx="176" cy="122" r="10" fill="#ecfdf5"/></svg>');
@@ -31,11 +38,15 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
     buffering: boolean;
   } | null>(null);
   const [skipLocked, setSkipLocked] = useState(false);
+  const [roomPreviewOnly, setRoomPreviewOnly] = useState(false);
+  const [roomSeq, setRoomSeq] = useState(0);
+  const [roomPresence, setRoomPresence] = useState<RoomPresence>({ online: 0, listening: 0, previewing: 0 });
+  const [roomStatusHintVisible, setRoomStatusHintVisible] = useState(false);
   const playRequestSeq = useRef(0);
   const streamSwitchTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const cookieRef = useRef(cookie);
-  useEffect(() => { cookieRef.current = cookie; }, [cookie]);
+  const pendingSeekRef = useRef<number | null>(null);
+  const lastRoomStatusKeyRef = useRef('');
+  const roomStatusHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Reset progress when song changes
   useEffect(() => {
@@ -46,11 +57,11 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
   // ── 播放状态与逻辑 Hooks ──
   const {
     audioRef, isPlaying, setIsPlaying, currentTime, setCurrentTime,
-    audioLoading, needsActivation, playUrl, setPlayUrl,
-    togglePlay, activateAudio, resetPlayback,
+    audioLoading, playUrl, setPlayUrl,
+    togglePlay, resetPlayback,
   } = useAudioPlayer();
 
-  const { offlineTracksRef, nextOfflineTrack, pickRandom, advanceNext } = useOfflineRandom(cookie);
+  const { nextOfflineTrack, pickRandom, advanceNext } = useOfflineRandom(cookie);
 
   const albumCoverUrl = useCallback((song?: SongInfo | null, size = 300) => {
     const albumMid = song?.albummid?.trim();
@@ -91,23 +102,85 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
     if (streamSwitchTimerRef.current) {
       clearInterval(streamSwitchTimerRef.current);
     }
+    if (roomStatusHintTimerRef.current) {
+      clearTimeout(roomStatusHintTimerRef.current);
+    }
   }, []);
+
+  useEffect(() => {
+    if (!currentSong) {
+      lastRoomStatusKeyRef.current = '';
+      setRoomStatusHintVisible(false);
+      return;
+    }
+
+    const roomStatusKey = `${currentSong.songmid}:${roomSeq}:${roomPreviewOnly ? 'preview' : 'sync'}`;
+    if (roomStatusKey === lastRoomStatusKeyRef.current) return;
+
+    lastRoomStatusKeyRef.current = roomStatusKey;
+    setRoomStatusHintVisible(true);
+    if (roomStatusHintTimerRef.current) {
+      clearTimeout(roomStatusHintTimerRef.current);
+    }
+    roomStatusHintTimerRef.current = setTimeout(() => {
+      setRoomStatusHintVisible(false);
+      roomStatusHintTimerRef.current = null;
+    }, ROOM_STATUS_HINT_MS);
+  }, [currentSong, roomPreviewOnly, roomSeq]);
 
   const commitPlayingSong = useCallback((song: SongInfo) => {
     setCurrentSong(song);
     setDuration(Number(song.interval || 0));
+    setRoomPreviewOnly(false);
+    setRoomSeq(Number(song.roomSeq || 0));
     clearStreamSwitchCountdown();
   }, [clearStreamSwitchCountdown]);
 
-  const handlePlayerStatus = useCallback((data: any) => {
-    if (!data.currentSong) return false;
+  const getRoomSeekTime = useCallback((song: SongInfo | null, serverTime?: number) => {
+    const roomStartedAt = Number(song?.roomStartedAt || 0);
+    if (!roomStartedAt) return 0;
+    const now = Number(serverTime || Date.now());
+    const offset = Math.max(0, (now - roomStartedAt) / 1000);
+    const maxDuration = Number(song?.interval || duration || 0);
+    if (maxDuration > 0) return Math.min(offset, Math.max(0, maxDuration - 2));
+    return offset;
+  }, [duration]);
 
-    if (data.currentSong.playUrl) {
-      setPlayUrl(data.currentSong.playUrl);
+  const handlePlayerStatus = useCallback((data: any) => {
+    if (data.presence) {
+      setRoomPresence({
+        online: Number(data.presence.online || 0),
+        listening: Number(data.presence.listening || 0),
+        previewing: Number(data.presence.previewing || 0),
+      });
     }
 
+    if (!data.currentSong) {
+      setRoomPreviewOnly(false);
+      setRoomSeq(0);
+      return false;
+    }
+
+    const nextRoomSeq = Number(data.roomSeq || data.currentSong.roomSeq || 0);
+    const previewOnly = Boolean(data.previewOnly);
+    setRoomPreviewOnly(previewOnly || !playUrl);
+    setRoomSeq(nextRoomSeq);
     if (!streamSwitch) {
+      const nextSongmid = data.currentSong.songmid;
+      const currentSongmid = currentSong?.songmid;
+      const currentRoomSeq = Number(currentSong?.roomSeq || roomSeq || 0);
       setCurrentSong(data.currentSong);
+      if (
+        playUrl &&
+        data.currentSong.playUrl &&
+        nextSongmid &&
+        (nextSongmid !== currentSongmid || (nextRoomSeq && nextRoomSeq !== currentRoomSeq))
+      ) {
+        pendingSeekRef.current = getRoomSeekTime(data.currentSong, data.serverTime);
+        setPlayUrl(data.currentSong.playUrl);
+        setCurrentTime(0);
+        setRoomPreviewOnly(false);
+      }
       return true;
     }
 
@@ -115,10 +188,14 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
       return true;
     }
 
+    if (data.currentSong.playUrl) {
+      pendingSeekRef.current = getRoomSeekTime(data.currentSong, data.serverTime);
+      setPlayUrl(data.currentSong.playUrl);
+    }
     commitPlayingSong(data.currentSong);
 
     return true;
-  }, [commitPlayingSong, setPlayUrl, streamSwitch]);
+  }, [commitPlayingSong, currentSong?.roomSeq, currentSong?.songmid, getRoomSeekTime, playUrl, roomSeq, setCurrentTime, setPlayUrl, streamSwitch]);
 
   useEffect(() => {
     if (!streamSwitch) return;
@@ -143,6 +220,38 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
       clearInterval(timer);
     };
   }, [clientId, handlePlayerStatus, streamSwitch]);
+
+  useEffect(() => {
+    const reportPresence = async () => {
+      try {
+        const res = await fetch('/api/player/heartbeat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Echo-Client-Id': clientId,
+          },
+          body: JSON.stringify({
+            listening: Boolean(playUrl && isPlaying),
+            previewOnly: Boolean(currentSong && roomPreviewOnly),
+          }),
+        });
+        const data = await res.json();
+        if (data.presence) {
+          setRoomPresence({
+            online: Number(data.presence.online || 0),
+            listening: Number(data.presence.listening || 0),
+            previewing: Number(data.presence.previewing || 0),
+          });
+        }
+      } catch (error) {
+        console.warn('Failed to report player presence', error);
+      }
+    };
+
+    reportPresence();
+    const t = setInterval(reportPresence, 10000);
+    return () => clearInterval(t);
+  }, [clientId, currentSong?.songmid, isPlaying, playUrl, roomPreviewOnly]);
 
   // ── 核心播放控制 actions ──
   const playSong = useCallback(async (song: SongInfo) => {
@@ -171,6 +280,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
         return;
       }
       if (data.playUrl) {
+        pendingSeekRef.current = 0;
         setPlayUrl(data.playUrl);
       } else {
         clearStreamSwitchCountdown();
@@ -229,7 +339,14 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
     if (cookie) {
       const playedRadio = await playRadioTrack();
       if (playedRadio) return true;
-      showToast('电台加载失败，已停止播放', 'error');
+
+      const playedOffline = await playRandomOfflineTrack();
+      if (playedOffline) {
+        showToast('电台加载失败，已随机播放本地曲库', 'info');
+        return true;
+      }
+
+      showToast('电台加载失败，本地曲库暂无可播放音乐', 'error');
       return false;
     }
 
@@ -263,15 +380,28 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
     }
   }, [clearStreamSwitchCountdown, clientId, continuePlayback, resetPlayback, skipLocked, showToast]);
 
+  const handlePrimaryPlay = useCallback(async () => {
+    if (currentSong) {
+      if (!playUrl && currentSong.playUrl) {
+        pendingSeekRef.current = getRoomSeekTime(currentSong);
+        setPlayUrl(currentSong.playUrl);
+        setRoomPreviewOnly(false);
+        return;
+      }
+      togglePlay();
+      return;
+    }
+
+    if (streamSwitch || audioLoading) return;
+    await continuePlayback();
+  }, [audioLoading, continuePlayback, currentSong, getRoomSeekTime, playUrl, setPlayUrl, streamSwitch, togglePlay]);
+
   // ── 播放状态轮询 Polling ──
   usePlayerPolling({
     clientId,
-    playSong,
     setCurrentSong,
-    setPlayUrl,
-    cookieRef,
-    offlineTracks: offlineTracksRef,
     onStatus: handlePlayerStatus,
+    fast: Boolean(playUrl),
   });
 
   // ── 监听 Store 待播放请求 ──
@@ -286,11 +416,6 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
 
   // ── 系统媒体控制 Media Session ──
   useMediaSession(currentSong, togglePlay, skipSong);
-
-  // ── 移动端音频流激活 wrapper ──
-  const handleActivate = useCallback(() => {
-    activateAudio(currentSong, playSong);
-  }, [activateAudio, currentSong, playSong]);
 
   // ── 进度条拖动逻辑 Seek logic ──
   const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -349,39 +474,6 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
         }`}
       >
         <div className="w-full max-w-4xl flex flex-col items-center gap-6 sm:gap-10 relative z-10 my-auto py-4">
-          {/* Audio activation */}
-          {needsActivation && currentSong && (
-            <button onClick={handleActivate} className="min-h-12 w-full max-w-xl flex items-center justify-center gap-3 rounded-full border border-md-error-container/30 bg-md-error-container text-md-on-error-container px-6 py-3 text-sm font-medium shadow-sm transition-transform active:scale-[0.98]">
-              <Volume2 className="h-5 w-5" />
-              <span>点击启用音频播放</span>
-            </button>
-          )}
-
-          {/* Audio loading */}
-          {audioLoading && (
-            <div className="w-full max-w-xl flex items-center justify-center gap-3 rounded-full border border-md-tertiary-container/50 bg-md-tertiary-container px-6 py-3 text-sm text-md-on-tertiary-container shadow-sm">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>正在加载音频...</span>
-            </div>
-          )}
-
-          {streamSwitch && (
-            <div className="w-full max-w-xl rounded-2xl border border-md-primary/25 bg-md-primary-container/80 px-5 py-4 text-md-on-primary-container shadow-sm backdrop-blur">
-              <div className="flex items-center justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold uppercase tracking-wide opacity-75">
-                    {streamSwitch.buffering ? '\u6b63\u5728\u63a5\u5165\u97f3\u9891\u6d41' : '\u5373\u5c06\u64ad\u653e'}
-                  </div>
-                  <div className="mt-1 truncate text-base font-semibold">{streamSwitch.song.songname}</div>
-                  <div className="truncate text-sm opacity-75">{formatSinger(streamSwitch.song.singer)}</div>
-                </div>
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-md-primary text-lg font-bold tabular-nums text-md-on-primary">
-                  {streamSwitch.buffering ? <Loader2 className="h-5 w-5 animate-spin" /> : streamSwitch.remaining}
-                </div>
-              </div>
-            </div>
-          )}
-
           {/* Audio element for playback */}
           <audio
             ref={audioRef}
@@ -389,7 +481,17 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
             preload="metadata"
             onTimeUpdate={() => { if (audioRef.current) setCurrentTime(audioRef.current.currentTime); }}
             onDurationChange={() => { if (audioRef.current) setDuration(audioRef.current.duration); }}
-            onLoadedMetadata={() => { if (audioRef.current) setDuration(audioRef.current.duration); }}
+            onLoadedMetadata={() => {
+              if (!audioRef.current) return;
+              setDuration(audioRef.current.duration);
+              const targetTime = pendingSeekRef.current;
+              if (targetTime !== null && Number.isFinite(targetTime) && targetTime > 0) {
+                const safeTime = Math.min(targetTime, Math.max(0, (audioRef.current.duration || targetTime) - 1));
+                audioRef.current.currentTime = safeTime;
+                setCurrentTime(safeTime);
+              }
+              pendingSeekRef.current = null;
+            }}
             onPlay={() => setIsPlaying(true)}
             onPause={() => setIsPlaying(false)}
             onEnded={skipSong}
@@ -413,14 +515,32 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                   <>
                     <h2 className="text-[28px] sm:text-[32px] font-semibold tracking-tight text-md-on-surface truncate leading-tight">{currentSong.songname}</h2>
                     <p className="text-[16px] sm:text-[18px] text-md-on-surface-variant mt-2 tracking-wide font-medium">{formatSinger(currentSong.singer)}</p>
+                    {!streamSwitch && roomStatusHintVisible && (
+                      <motion.div
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        aria-live="polite"
+                        className="mt-4 inline-flex max-w-full flex-col gap-1 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-2 text-xs font-medium text-md-on-surface-variant shadow-none backdrop-blur sm:flex-row sm:items-center sm:gap-3"
+                      >
+                        <span className="truncate">
+                          {roomPreviewOnly
+                            ? '房间正在播放，点击播放加入'
+                            : '已同步房间播放'}
+                        </span>
+                        <span className="whitespace-nowrap opacity-65">
+                          {roomPresence.online} 在线 · {roomPresence.listening} 收听 · {roomPresence.previewing} 预览
+                        </span>
+                      </motion.div>
+                    )}
                   </>
                 ) : (
                   <div className="text-md-on-surface-variant py-6 flex flex-col">
                     <div className="w-16 h-16 rounded-[20px] bg-white/5 border border-white/5 flex items-center justify-center mb-4">
                       <Music className="w-8 h-8 opacity-50" />
                     </div>
-                    <p className="text-xl font-medium tracking-tight text-md-on-surface">选择歌曲开始播放</p>
-                    <p className="text-sm opacity-80 mt-1">搜索或从离线曲库中选择</p>
+                    <p className="text-xl font-medium tracking-tight text-md-on-surface">点击播放开始随机音乐</p>
+                    <p className="text-sm opacity-80 mt-1">已授权时随机电台，未授权时随机本地曲库</p>
                   </div>
                 )}
               </div>
@@ -464,11 +584,15 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                   <motion.button
                     whileHover={{ scale: 1.05 }}
                     whileTap={{ scale: 0.95 }}
-                    onClick={togglePlay}
-                    disabled={!currentSong}
+                    onClick={handlePrimaryPlay}
+                    disabled={!!streamSwitch || audioLoading}
                     className="w-[72px] h-[72px] rounded-[24px] bg-md-primary hover:bg-md-primary/90 text-md-on-primary flex items-center justify-center shadow-lg shadow-md-primary/20 disabled:opacity-50 disabled:shadow-none transition-all shrink-0 cursor-pointer"
                   >
-                    {isPlaying ? <Pause className="w-8 h-8 fill-current" /> : <Play className="w-8 h-8 fill-current ml-1" />}
+                    {streamSwitch || audioLoading
+                      ? <Loader2 className="w-8 h-8 animate-spin" />
+                      : isPlaying
+                        ? <Pause className="w-8 h-8 fill-current" />
+                        : <Play className="w-8 h-8 fill-current ml-1" />}
                   </motion.button>
 
                   <div className="w-12" />
