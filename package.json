@@ -19,8 +19,9 @@
     "predev": "npm run build:qqmusic-api",
     "dev": "tsx server/index.ts",
     "prebuild:web": "npm run build:qqmusic-api",
-    "build": "npm run build:web",
-    "start": "cross-env NODE_ENV=production tsx server/index.ts",
+    "build": "npm run build:web && npm run build:server",
+    "build:server": "tsc -p tsconfig.server.json",
+    "start": "node -e \"process.env.NODE_ENV='production'; import('./dist-server/index.js')\"",
     "deploy": "npm run build && npm run start",
     "lint": "npm exec tsc -- --noEmit",
     "lint:all": "npm run lint && npm run lint:qqmusic-api",
@@ -36,15 +37,8 @@
   },
   "dependencies": {
     "better-sqlite3": "^12.9.0",
-    "cross-env": "^10.1.0",
     "express": "^5.2.1",
-    "framer-motion": "^12.35.1",
-    "lucide-react": "^0.577.0",
-    "qq-music-api": "file:packages/qq-music-api",
-    "react": "^19.2.4",
-    "react-dom": "^19.2.4",
-    "tsx": "^4.21.0",
-    "zustand": "^5.0.11"
+    "qq-music-api": "file:packages/qq-music-api"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.2.1",
@@ -52,8 +46,15 @@
     "@types/express": "^5.0.6",
     "@types/node": "^25.3.5",
     "@vitejs/plugin-react": "^5.1.4",
+    "cross-env": "^10.1.0",
+    "framer-motion": "^12.35.1",
+    "lucide-react": "^0.577.0",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
     "tailwindcss": "^4.2.1",
+    "tsx": "^4.21.0",
     "typescript": "~5.9.3",
-    "vite": "^7.3.1"
+    "vite": "^7.3.1",
+    "zustand": "^5.0.11"
   }
 }

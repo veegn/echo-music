@@ -61,9 +61,10 @@ async function callQQMusic(
 ): Promise<any> {
     const finalCookie = cookie ? normalizeCookie(cookie) : undefined;
 
-    const apiCall = typeof QQMusic.api === "function"
-        ? QQMusic.api
-        : (QQMusic as any).default?.api;
+    const qqMusicRuntime = QQMusic as any;
+    const apiCall = typeof qqMusicRuntime.api === "function"
+        ? qqMusicRuntime.api
+        : qqMusicRuntime.default?.api;
     if (typeof apiCall !== "function") {
         throw new Error(`QQMusic.api is not a function. Got: ${JSON.stringify(QQMusic)}`);
     }
