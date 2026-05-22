@@ -8,6 +8,9 @@ export interface PodcastTrack {
     duration: number;
     cachedAt: string;
     audioUrl: string;
+    podcastAudioUrl?: string;
+    podcastAudioSize?: number;
+    podcastAudioMimeType?: string;
     coverUrl: string;
 }
 
@@ -45,19 +48,6 @@ function coverUrlToHiRes(coverUrl: string): string {
     // Replace 300x300 with 800x800 in the QQ Music photo URL pattern
     // Pattern: T002R300x300M000{albummid}.jpg
     return coverUrl.replace(/R300x300/, "R800x800");
-}
-
-/** Infer MIME type from file extension */
-function mimeFromUrl(url: string): string {
-    const ext = url.split(".").pop()?.toLowerCase() || "";
-    switch (ext) {
-        case "mp3": return "audio/mpeg";
-        case "m4a": return "audio/x-m4a";
-        case "aac": return "audio/aac";
-        case "flac": return "audio/flac";
-        case "ogg": return "audio/ogg";
-        default: return "audio/mpeg";
-    }
 }
 
 /** Format duration in seconds to HH:MM:SS or MM:SS */
@@ -104,9 +94,10 @@ export function generateFeed(
         (tracks.length > 0 ? baseUrl + coverUrlToHiRes(tracks[0].coverUrl || "") : "");
 
     const items = tracks.map((track) => {
-        const audioFullUrl = baseUrl + track.audioUrl;
+        const audioFullUrl = baseUrl + (track.podcastAudioUrl || track.audioUrl);
         const coverFullUrl = baseUrl + coverUrlToHiRes(track.coverUrl || "");
-        const fileType = mimeFromUrl(track.audioUrl);
+        const fileType = track.podcastAudioMimeType || "audio/mpeg";
+        const audioSize = track.podcastAudioSize ?? track.audioSize;
         const pubDate = isoToRfc2822(track.cachedAt);
         const dur = formatDuration(track.duration || 0);
         const summary = track.intro || `${track.songname} - ${track.singer}`;
@@ -119,7 +110,7 @@ export function generateFeed(
       <itunes:subtitle>${escXml(track.albumname)}</itunes:subtitle>
       <itunes:image href="${escXml(coverFullUrl)}" />
       <itunes:duration>${dur}</itunes:duration>
-      <enclosure url="${escXml(audioFullUrl)}" length="${track.audioSize}" type="${fileType}" />
+      <enclosure url="${escXml(audioFullUrl)}" length="${audioSize}" type="${fileType}" />
       <guid isPermaLink="false">${escXml(track.songmid)}</guid>
       <pubDate>${pubDate}</pubDate>
       <description>${escXml(summary)}</description>

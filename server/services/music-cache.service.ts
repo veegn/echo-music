@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { spawn } from "child_process";
 import { pipeline } from "stream";
 import { promisify } from "util";
 import axios from "axios";
@@ -16,9 +17,12 @@ const CACHE_ROOT = path.join(STORAGE_DIR, "music-cache");
 const AUDIO_DIR = path.join(CACHE_ROOT, "audio");
 const COVER_DIR = path.join(CACHE_ROOT, "cover");
 const LYRIC_DIR = path.join(CACHE_ROOT, "lyric");
+const PODCAST_AUDIO_DIR = path.join(CACHE_ROOT, "podcast-audio");
 const DB_FILE = path.join(CACHE_ROOT, "index.sqlite");
 const LOCAL_CACHE_AUDIO_SOURCE_PREFIX = "local-cache://";
 const AUDIO_FILE_EXTENSIONS = new Set([".mp3", ".m4a", ".aac", ".flac", ".ape", ".wav", ".ogg"]);
+const PODCAST_DIRECT_AUDIO_EXTENSIONS = new Set([".mp3", ".m4a", ".aac"]);
+const PODCAST_TRANSCODE_BITRATE = process.env.ECHO_MUSIC_PODCAST_MP3_BITRATE || "192k";
 
 export interface CachedTrackRecord {
     songmid: string;
@@ -44,6 +48,7 @@ export interface CachedTrackStats {
     totalAudioSize: number;
     totalCoverSize: number;
     totalLyricSize: number;
+    totalPodcastAudioSize: number;
     totalSize: number;
     latestCachedAt: string;
     cacheWritesPaused: boolean;
@@ -57,6 +62,12 @@ export interface CachedTrackQueryResult {
     total: number;
     page: number;
     pageSize: number;
+}
+
+export interface PodcastTrackRecord extends ReturnType<typeof toPublicRecord> {
+    podcastAudioUrl: string;
+    podcastAudioSize: number;
+    podcastAudioMimeType: string;
 }
 
 export interface CacheJobInfo {
@@ -80,6 +91,7 @@ let db: DBType;
 const cacheJobs = new Map<string, CacheJobInfo>();
 const jobKeys = new Map<string, string>();
 const jobQueue: string[] = [];
+const podcastTranscodeJobs = new Map<string, Promise<string>>();
 let jobRunning = false;
 let cacheWriteState: CacheWriteState = {
     writesPaused: false,
@@ -88,7 +100,7 @@ let cacheWriteState: CacheWriteState = {
 };
 
 function ensureCacheDirs(): void {
-    for (const dir of [CACHE_ROOT, AUDIO_DIR, COVER_DIR, LYRIC_DIR]) {
+    for (const dir of [CACHE_ROOT, AUDIO_DIR, COVER_DIR, LYRIC_DIR, PODCAST_AUDIO_DIR]) {
         if (!fs.existsSync(dir)) {
             fs.mkdirSync(dir, { recursive: true });
         }
@@ -138,6 +150,10 @@ function getAlbumCoverFilePath(albummid: string): string {
 
 function getLyricFilePath(songmid: string): string {
     return path.join(LYRIC_DIR, `${sanitizeFileSegment(songmid)}.json`);
+}
+
+function getPodcastAudioFilePath(songmid: string): string {
+    return path.join(PODCAST_AUDIO_DIR, `${sanitizeFileSegment(songmid)}.mp3`);
 }
 
 async function safeUnlink(filePath: string): Promise<void> {
@@ -460,6 +476,126 @@ async function downloadFile(sourceUrl: string, targetPath: string): Promise<numb
             fs.unlinkSync(tmpPath);
         }
         throw error;
+    }
+}
+
+async function runFfmpegTranscode(inputPath: string, outputPath: string): Promise<void> {
+    const tmpPath = `${outputPath}.tmp`;
+    await safeUnlink(tmpPath);
+
+    await new Promise<void>((resolve, reject) => {
+        const ffmpeg = spawn("ffmpeg", [
+            "-y",
+            "-i", inputPath,
+            "-vn",
+            "-codec:a", "libmp3lame",
+            "-b:a", PODCAST_TRANSCODE_BITRATE,
+            "-ar", "44100",
+            "-f", "mp3",
+            tmpPath,
+        ], {
+            stdio: ["ignore", "ignore", "pipe"],
+        });
+
+        let stderr = "";
+        ffmpeg.stderr.on("data", (chunk) => {
+            stderr += String(chunk);
+            if (stderr.length > 4000) {
+                stderr = stderr.slice(-4000);
+            }
+        });
+        ffmpeg.on("error", (error) => {
+            reject(error);
+        });
+        ffmpeg.on("close", (code) => {
+            if (code === 0) {
+                resolve();
+                return;
+            }
+            reject(new Error(`ffmpeg exited with code ${code}: ${stderr.trim()}`));
+        });
+    });
+
+    fs.renameSync(tmpPath, outputPath);
+}
+
+function getPodcastMimeType(filePath: string): string {
+    const ext = path.extname(filePath).toLowerCase();
+    if (ext === ".m4a") return "audio/mp4";
+    if (ext === ".aac") return "audio/aac";
+    return "audio/mpeg";
+}
+
+function canUseAudioDirectlyForPodcast(filePath: string): boolean {
+    return PODCAST_DIRECT_AUDIO_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+}
+
+export async function getOrCreatePodcastAudioFile(songmid: string): Promise<{
+    filePath: string;
+    size: number;
+    mimeType: string;
+} | null> {
+    const record = getOne("SELECT * FROM cached_tracks WHERE songmid = ?", [songmid]);
+    if (!record || !fileExists(record.audioLocalPath)) {
+        return null;
+    }
+
+    if (canUseAudioDirectlyForPodcast(record.audioLocalPath)) {
+        return {
+            filePath: record.audioLocalPath,
+            size: fs.statSync(record.audioLocalPath).size,
+            mimeType: getPodcastMimeType(record.audioLocalPath),
+        };
+    }
+
+    ensureCacheDirs();
+    const outputPath = getPodcastAudioFilePath(songmid);
+    if (fileExists(outputPath)) {
+        return {
+            filePath: outputPath,
+            size: fs.statSync(outputPath).size,
+            mimeType: "audio/mpeg",
+        };
+    }
+
+    const existingJob = podcastTranscodeJobs.get(songmid);
+    const transcodeJob = existingJob || (async () => {
+        try {
+            await runFfmpegTranscode(record.audioLocalPath, outputPath);
+            logInfo(TAG, "Created podcast MP3 audio", {
+                songmid,
+                sourcePath: record.audioLocalPath,
+                outputPath,
+                bitrate: PODCAST_TRANSCODE_BITRATE,
+            });
+            return outputPath;
+        } catch (error) {
+            await safeUnlink(`${outputPath}.tmp`);
+            await safeUnlink(outputPath);
+            logError(TAG, "Failed to create podcast MP3 audio", error, {
+                songmid,
+                sourcePath: record.audioLocalPath,
+                outputPath,
+            });
+            throw error;
+        }
+    })();
+
+    if (!existingJob) {
+        podcastTranscodeJobs.set(songmid, transcodeJob);
+    }
+
+    try {
+        const filePath = await transcodeJob;
+        return {
+            filePath,
+            size: fs.statSync(filePath).size,
+            mimeType: "audio/mpeg",
+        };
+    } finally {
+        if (!existingJob) {
+            podcastTranscodeJobs.delete(songmid);
+        }
     }
 }
 
@@ -950,6 +1086,7 @@ export function enqueueRecacheTrack(songmid: string): CacheJobInfo | null {
         if (record.audioSourceUrl.startsWith(LOCAL_CACHE_AUDIO_SOURCE_PREFIX)) {
             await safeUnlink(record.coverLocalPath);
             await safeUnlink(getLyricFilePath(songmid));
+            await safeUnlink(getPodcastAudioFilePath(songmid));
             await verifyAndRebuildTrackCache(record);
             return;
         }
@@ -957,6 +1094,7 @@ export function enqueueRecacheTrack(songmid: string): CacheJobInfo | null {
         await safeUnlink(record.audioLocalPath);
         await safeUnlink(record.coverLocalPath);
         await safeUnlink(getLyricFilePath(songmid));
+        await safeUnlink(getPodcastAudioFilePath(songmid));
 
         const song: Song = {
             id: songmid,
@@ -990,6 +1128,7 @@ async function deleteTracks(songmids: string[]): Promise<number> {
         await safeUnlink(record.audioLocalPath);
         await safeUnlink(record.coverLocalPath);
         await safeUnlink(getLyricFilePath(songmid));
+        await safeUnlink(getPodcastAudioFilePath(songmid));
         db.prepare("DELETE FROM cached_tracks WHERE songmid = ?").run(songmid);
         removedCount += 1;
     }
@@ -1275,23 +1414,54 @@ export function getCachedTrackStats(): CachedTrackStats {
         }
     }, 0);
     const totalLyricSize = getDirectorySize(LYRIC_DIR);
+    const totalPodcastAudioSize = getDirectorySize(PODCAST_AUDIO_DIR);
 
     return {
         totalTracks,
         totalAudioSize,
         totalCoverSize,
         totalLyricSize,
-        totalSize: totalAudioSize + totalCoverSize + totalLyricSize,
+        totalSize: totalAudioSize + totalCoverSize + totalLyricSize + totalPodcastAudioSize,
         latestCachedAt,
         cacheWritesPaused: cacheWriteState.writesPaused,
         cacheWriteError: cacheWriteState.error,
         cacheWriteUpdatedAt: cacheWriteState.updatedAt,
         cacheLimit: getCacheLimit(),
+        totalPodcastAudioSize,
     };
 }
 
 export function searchCachedTracks(query = "") {
     return searchCachedTracksPage(query, 1, 100);
+}
+
+export async function getPodcastTracks(limit = 10000): Promise<PodcastTrackRecord[]> {
+    const result = searchCachedTracksPage("", 1, limit);
+    const tracks: PodcastTrackRecord[] = [];
+
+    for (const track of result.list) {
+        let podcastAudio: Awaited<ReturnType<typeof getOrCreatePodcastAudioFile>>;
+        try {
+            podcastAudio = await getOrCreatePodcastAudioFile(track.songmid);
+        } catch (error) {
+            logWarn(TAG, "Skipping track in podcast feed because podcast audio is unavailable", {
+                songmid: track.songmid,
+                message: (error as Error)?.message,
+            });
+            continue;
+        }
+        if (!podcastAudio) {
+            continue;
+        }
+        tracks.push({
+            ...track,
+            podcastAudioUrl: `/api/offline-library/podcast-audio/${encodeURIComponent(track.songmid)}`,
+            podcastAudioSize: podcastAudio.size,
+            podcastAudioMimeType: podcastAudio.mimeType,
+        });
+    }
+
+    return tracks;
 }
 
 export function searchCachedTracksPage(query = "", page = 1, pageSize = 20): CachedTrackQueryResult {

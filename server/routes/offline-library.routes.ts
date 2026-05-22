@@ -77,6 +77,13 @@ export default function createOfflineLibraryRouter(): Router {
         streamFile(res, filePath);
     }));
 
+    router.get("/podcast-audio/:songmid", asyncHandler(async (req, res) => {
+        const audio = await musicCacheService.getOrCreatePodcastAudioFile(String(req.params.songmid));
+        if (!audio) return res.status(404).json({ error: "Podcast audio not found" });
+        res.setHeader("Content-Type", audio.mimeType);
+        streamFile(res, audio.filePath);
+    }));
+
     router.get("/cover/:songmid", asyncHandler(async (req, res) => {
         const filePath = await musicCacheService.getOrCacheCoverFile(
             String(req.params.songmid),
@@ -130,10 +137,8 @@ export default function createOfflineLibraryRouter(): Router {
     }));
 
     // ── Apple Podcasts RSS Feed ──────────────────────────────────────────
-    router.get("/podcast.xml", (req: Request, res: Response) => {
-        const result = musicCacheService.searchCachedTracksPage("", 1, 10000);
-        const tracks = result.list;
-
+    router.get("/podcast.xml", asyncHandler(async (req: Request, res: Response) => {
+        const tracks = await musicCacheService.getPodcastTracks(10000);
         const baseUrl = `${req.protocol}://${req.get("host")}`;
 
         const xml = generateFeed(tracks as any, {
@@ -148,7 +153,7 @@ export default function createOfflineLibraryRouter(): Router {
         res.setHeader("Content-Type", "application/rss+xml; charset=utf-8");
         res.setHeader("Cache-Control", "public, max-age=300");
         res.send(xml);
-    });
+    }));
 
     return router;
 }
