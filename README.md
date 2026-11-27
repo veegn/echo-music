@@ -69,13 +69,39 @@ npm run dev
 | `PORT` | `3000` | 服务端口 |
 | `NODE_ENV` | `development` | 运行模式 |
 | `ECHO_MUSIC_STORAGE_DIR` | `server/storage` | 本地缓存和 SQLite 索引目录 |
+| `ECHO_MUSIC_STORAGE_DRIVER` | 自动 (`s3`/`local`) | 存储驱动：`s3`（对象存储）或 `local`（本地磁盘） |
+| `S3_ENDPOINT` | 未设置 | S3 兼容对象存储端点（如 `https://u3-asia.altare.global`） |
+| `S3_REGION` | `us-east-1` | 对象存储区域（如 `asia`） |
+| `S3_ACCESS_KEY_ID` | 未设置 | 对象存储 Access Key ID |
+| `S3_SECRET_ACCESS_KEY` | 未设置 | 对象存储 Secret Access Key |
+| `S3_BUCKET` | 未设置 | 对象存储 Bucket 名称（如 `echo-music-bucket`） |
+| `S3_PREFIX` | `music-cache` | 对象存储 Key 前缀 |
+| `S3_FORCE_PATH_STYLE` | 设端点时默认 `true` | 是否强制使用 Path-Style 地址 |
+| `S3_SERVE_MODE` | `proxy` | `proxy`（同源服务端流式转发，支持 Range）或 `redirect`（302 到预签名 URL） |
+| `S3_PRESIGN_EXPIRES_SECONDS` | `3600` | `redirect` 模式下预签名 URL 有效期（秒） |
+| `S3_PUBLIC_BASE_URL` | 未设置 | 可选公网 CDN 基础地址 |
 | `VITE_ALLOWED_HOSTS` | 未设置 | Vite dev server 允许访问的 host 白名单，逗号分隔 |
+
+可将以上环境变量写入根目录 `.env`（参考 `.env.example`，`.env*` 已被 `.gitignore` 和 `.dockerignore` 忽略）。
 
 QQ 音乐 Cookie 只能通过 `X-QQMusic-Cookie` 请求头或 `/api/qqmusic/verify-cookie` 请求体传递。服务端会忽略 query string 中的 Cookie，避免凭据进入 URL、日志和浏览器历史。
 
-## 本地缓存
+## 音乐资源存储（本地磁盘 / S3 对象存储）
 
-默认缓存目录：
+当配置 `S3_ENDPOINT`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY` 与 `S3_BUCKET`（或设置 `ECHO_MUSIC_STORAGE_DRIVER=s3`）时，音频、封面、歌词、Podcast 转码 MP3 以及曲库元数据快照会自动存储到 S3 兼容对象存储：
+
+```text
+{S3_BUCKET}/{S3_PREFIX}/
+├─ audio/         # 音频文件
+├─ cover/         # 封面文件（按 songmid 或 albummid 存储）
+├─ lyric/         # 歌词 JSON
+├─ podcast-audio/ # Podcast MP3 转码音频
+└─ meta/          # 曲目元数据快照 JSON（支持跨实例重建索引）
+```
+
+本地仍保留轻量级 `index.sqlite`（位于 `ECHO_MUSIC_STORAGE_DIR/music-cache/index.sqlite`）用于高速分页搜索和统计；若新环境启动时本地索引为空，服务会自动从对象存储中的 `meta/` 与 `audio/` 恢复曲库索引。
+
+未配置对象存储时，默认回退到本地缓存目录：
 
 ```text
 server/storage/music-cache/

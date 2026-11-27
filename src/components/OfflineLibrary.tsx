@@ -34,6 +34,8 @@ type OfflineLibraryStats = {
   cacheWriteError: string;
   cacheWriteUpdatedAt: string;
   cacheLimit?: number;
+  storageBackend?: "s3" | "local";
+  storageBucket?: string;
 };
 
 type OfflineTrackListResponse = {
@@ -397,8 +399,17 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
 
             <div className="grid gap-6 lg:grid-cols-[1.3fr_1fr]">
               <div className="glass-panel rounded-[24px] p-6 shadow-inner relative overflow-hidden">
-                <div className="mb-4 text-[11px] font-bold uppercase tracking-[0.2em] text-md-primary">
-                  曲库概览
+                <div className="mb-4 flex items-center justify-between gap-2">
+                  <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-md-primary">
+                    曲库概览
+                  </div>
+                  {stats?.storageBackend && (
+                    <div className="rounded-full border border-md-primary/20 bg-md-primary/10 px-3 py-1 text-[11px] font-semibold text-md-primary">
+                      {stats.storageBackend === "s3"
+                        ? `对象存储 · ${stats.storageBucket || "S3"}`
+                        : "本地存储"}
+                    </div>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
                   <div className="glass-panel rounded-2xl p-4 transition-all duration-300 hover:scale-[1.03] hover:shadow-lg hover:shadow-md-primary/5 hover:border-white/15">

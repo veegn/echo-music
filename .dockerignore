@@ -1,6 +1,10 @@
 node_modules
 dist
+dist-server
+.env*
+!.env.example
 server/storage
+server/test-storage
 .git
 .gitignore
 Dockerfile

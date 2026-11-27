@@ -1,12 +1,22 @@
 import path from "path";
 import { Router, RequestHandler, Request, Response, NextFunction } from "express";
 import * as musicCacheService from "../services/music-cache.service.js";
+import * as objectStorage from "../services/object-storage.service.js";
 import { generateFeed } from "../services/podcast-feed.service.js";
 import { logError } from "../logger.js";
 
 const TAG = "OfflineLibraryRoutes";
 
-function streamFile(res: any, filePath: string, inline = true, cacheControl = "public, max-age=31536000, immutable") {
+function streamFile(
+    res: any,
+    filePath: string,
+    inline = true,
+    cacheControl = "public, max-age=31536000, immutable",
+    mimeTypeOverride?: string,
+) {
+    if (mimeTypeOverride) {
+        res.setHeader("Content-Type", mimeTypeOverride);
+    }
     res.setHeader("Cache-Control", cacheControl);
     res.setHeader("Content-Disposition", `${inline ? "inline" : "attachment"}; filename="${path.basename(filePath)}"`);
     res.sendFile(filePath, (err: any) => {
@@ -14,6 +24,131 @@ function streamFile(res: any, filePath: string, inline = true, cacheControl = "p
             logError(TAG, "Failed to send file", err, { filePath });
         }
     });
+}
+
+async function serveStoredResource(
+    req: Request,
+    res: Response,
+    resource: musicCacheService.StoredResource,
+    inline = true,
+    cacheControl = "public, max-age=31536000, immutable",
+    mimeTypeOverride?: string,
+    options: { returnFalseOnMissingS3?: boolean } = {},
+): Promise<boolean> {
+    if (resource.kind === "local") {
+        streamFile(res, resource.filePath, inline, cacheControl, mimeTypeOverride);
+        return true;
+    }
+
+    const contentType = mimeTypeOverride || resource.mimeType;
+    const contentDisposition = `${inline ? "inline" : "attachment"}; filename="${resource.filename}"`;
+    const cfg = objectStorage.getObjectStorageConfig();
+
+    if (cfg.serveMode === "redirect") {
+        const targetUrl = await objectStorage.getAccessUrl(resource.key, {
+            bucket: resource.bucket,
+            contentType,
+            contentDisposition,
+        });
+        res.setHeader("Cache-Control", "private, max-age=60");
+        res.redirect(302, targetUrl);
+        return true;
+    }
+
+    res.setHeader("Cache-Control", cacheControl);
+    res.setHeader("Content-Disposition", contentDisposition);
+    res.setHeader("Accept-Ranges", "bytes");
+
+    if (req.method === "HEAD") {
+        const meta = await objectStorage.headObject(resource.key, resource.bucket);
+        if (!meta) {
+            if (options.returnFalseOnMissingS3) return false;
+            res.status(404).end();
+            return true;
+        }
+        res.setHeader("Content-Type", mimeTypeOverride || meta.contentType || contentType);
+        res.setHeader("Content-Length", String(meta.contentLength));
+        if (meta.etag) res.setHeader("ETag", meta.etag);
+        if (meta.lastModified) res.setHeader("Last-Modified", meta.lastModified.toUTCString());
+        res.status(200).end();
+        return true;
+    }
+
+    const range = req.get("range") || undefined;
+    let s3Stream: objectStorage.S3ObjectStreamResult | null = null;
+    try {
+        s3Stream = await objectStorage.getObjectStream(resource.key, range, resource.bucket);
+    } catch (error) {
+        if (objectStorage.isRangeNotSatisfiableS3Error(error)) {
+            res.status(416).end();
+            return true;
+        }
+        throw error;
+    }
+
+    if (!s3Stream) {
+        if (options.returnFalseOnMissingS3) return false;
+        res.status(404).json({ error: "Cached resource not found" });
+        return true;
+    }
+
+    res.setHeader("Content-Type", mimeTypeOverride || s3Stream.contentType || contentType);
+    if (s3Stream.contentLength !== undefined) {
+        res.setHeader("Content-Length", String(s3Stream.contentLength));
+    }
+    if (s3Stream.contentRange) {
+        res.setHeader("Content-Range", s3Stream.contentRange);
+    }
+    if (s3Stream.etag) {
+        res.setHeader("ETag", s3Stream.etag);
+    }
+    if (s3Stream.lastModified) {
+        res.setHeader("Last-Modified", s3Stream.lastModified.toUTCString());
+    }
+
+    res.status(s3Stream.statusCode);
+
+    await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const cleanup = () => {
+            res.off("close", onClose);
+            res.off("finish", onFinish);
+            s3Stream!.stream.off("error", onStreamError);
+        };
+        const onClose = () => {
+            s3Stream!.stream.destroy();
+            if (!settled) {
+                settled = true;
+                cleanup();
+                resolve();
+            }
+        };
+        const onFinish = () => {
+            if (!settled) {
+                settled = true;
+                cleanup();
+                resolve();
+            }
+        };
+        const onStreamError = (err: Error) => {
+            if (!settled) {
+                settled = true;
+                cleanup();
+                if (!res.headersSent) {
+                    reject(err);
+                } else {
+                    res.destroy(err);
+                    resolve();
+                }
+            }
+        };
+        res.on("close", onClose);
+        res.on("finish", onFinish);
+        s3Stream!.stream.on("error", onStreamError);
+        s3Stream!.stream.pipe(res);
+    });
+
+    return true;
 }
 
 function sendFallbackCover(res: Response) {
@@ -72,25 +207,57 @@ export default function createOfflineLibraryRouter(): Router {
     }));
 
     router.get("/audio/:songmid", asyncHandler(async (req, res) => {
-        const filePath = musicCacheService.getCachedAudioFile(String(req.params.songmid));
-        if (!filePath) return res.status(404).json({ error: "Cached audio not found" });
-        streamFile(res, filePath);
+        const resource = musicCacheService.getCachedAudioResource(String(req.params.songmid));
+        if (!resource) return res.status(404).json({ error: "Cached audio not found" });
+        await serveStoredResource(req, res, resource, true, "public, max-age=31536000, immutable");
     }));
 
     router.get("/podcast-audio/:songmid", asyncHandler(async (req, res) => {
-        const audio = await musicCacheService.getOrCreatePodcastAudioFile(String(req.params.songmid));
+        const audio = await musicCacheService.getOrCreatePodcastAudioResource(String(req.params.songmid));
         if (!audio) return res.status(404).json({ error: "Podcast audio not found" });
-        res.setHeader("Content-Type", audio.mimeType);
-        streamFile(res, audio.filePath);
+        await serveStoredResource(
+            req,
+            res,
+            audio.resource,
+            true,
+            "public, max-age=31536000, immutable",
+            audio.mimeType,
+        );
     }));
 
     router.get("/cover/:songmid", asyncHandler(async (req, res) => {
-        const filePath = await musicCacheService.getOrCacheCoverFile(
-            String(req.params.songmid),
-            String(req.query.albummid || ""),
+        const songmid = String(req.params.songmid);
+        const albummid = String(req.query.albummid || "");
+        const resource = await musicCacheService.getOrCacheCoverResource(songmid, albummid);
+        if (!resource) return sendFallbackCover(res);
+
+        const served = await serveStoredResource(
+            req,
+            res,
+            resource,
+            true,
+            "public, max-age=300, must-revalidate",
+            undefined,
+            { returnFalseOnMissingS3: true },
         );
-        if (!filePath) return sendFallbackCover(res);
-        streamFile(res, filePath, true, "public, max-age=300, must-revalidate");
+        if (served) return;
+
+        const rebuilt = await musicCacheService.getOrCacheCoverResource(songmid, albummid, {
+            force: true,
+            forceDownload: true,
+        });
+        if (!rebuilt) return sendFallbackCover(res);
+
+        const servedRebuilt = await serveStoredResource(
+            req,
+            res,
+            rebuilt,
+            true,
+            "public, max-age=300, must-revalidate",
+            undefined,
+            { returnFalseOnMissingS3: true },
+        );
+        if (!servedRebuilt) return sendFallbackCover(res);
     }));
 
     router.get("/lyrics/:songmid", asyncHandler(async (req, res) => {
@@ -120,12 +287,12 @@ export default function createOfflineLibraryRouter(): Router {
         return res.status(202).json({ success: true, job });
     }));
 
-    router.post("/refresh", asyncHandler(async (req, res) => {
+    router.post("/refresh", asyncHandler(async (_req, res) => {
         const job = musicCacheService.enqueueRefreshLibrary();
         return res.status(202).json({ success: true, job });
     }));
 
-    router.get("/settings", asyncHandler(async (req, res) => {
+    router.get("/settings", asyncHandler(async (_req, res) => {
         const maxCacheSize = musicCacheService.getCacheLimit();
         return res.json({ maxCacheSize });
     }));

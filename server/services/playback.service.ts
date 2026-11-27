@@ -187,14 +187,18 @@ export async function resolveDirectPlayback(
     if (!songmid) return { ok: false, reason: "failed" };
 
     try {
-        const localAudioPath = musicCacheService.getCachedAudioFile(songmid);
-        if (localAudioPath) {
+        const hasCachedAudio = await musicCacheService.verifyCachedAudioAvailable(songmid);
+        if (requestSeq !== session.currentRequestSeq) {
+            logInfo(TAG, "Ignoring stale playback resolution", { clientId, songmid });
+            return { ok: false, reason: "superseded" };
+        }
+        if (hasCachedAudio) {
             session.currentSong.sourceUrl = `/api/offline-library/audio/${songmid}`;
             session.currentSong.playQuality = "local-cache";
             session.currentSong.playUrl = session.currentSong.sourceUrl;
             publishPublicCurrentSong(clientId, session.currentSong);
 
-            logInfo(TAG, "Using local cache for playback", {
+            logInfo(TAG, "Using cached audio for playback", {
                 clientId,
                 songmid,
                 playUrl: session.currentSong.playUrl,

@@ -5,6 +5,7 @@ import path from "path";
 import Database from "better-sqlite3";
 
 process.env.ECHO_MUSIC_STORAGE_DIR = path.join(process.cwd(), "server", "test-storage");
+process.env.ECHO_MUSIC_STORAGE_DRIVER = "local";
 
 const storageDir = process.env.ECHO_MUSIC_STORAGE_DIR;
 const cacheRoot = path.join(storageDir, "music-cache");

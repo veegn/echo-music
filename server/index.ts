@@ -1,3 +1,4 @@
+import "./config.js";
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
 import { createServer } from "http";
@@ -120,6 +121,7 @@ async function startServer(): Promise<void> {
             mode: isProduction ? "production" : "development",
             url: `http://localhost:${port}`,
         });
+        void musicCacheService.hydrateIndexFromS3IfEmpty();
     });
 }
 

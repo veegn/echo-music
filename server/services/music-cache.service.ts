@@ -1,28 +1,34 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { spawn } from "child_process";
 import { pipeline } from "stream";
 import { promisify } from "util";
 import axios from "axios";
 import Database, { Database as DBType } from "better-sqlite3";
+import { config, resolveStoragePaths } from "../config.js";
 import { Song } from "../types.js";
 import { logError, logInfo, logWarn } from "../logger.js";
 import * as qqMusicService from "./qqmusic.service.js";
+import * as objectStorage from "./object-storage.service.js";
 
 const TAG = "MusicCacheService";
-const STORAGE_DIR = process.env.ECHO_MUSIC_STORAGE_DIR
-    ? path.resolve(process.env.ECHO_MUSIC_STORAGE_DIR)
-    : path.join(process.cwd(), "server", "storage");
-const CACHE_ROOT = path.join(STORAGE_DIR, "music-cache");
-const AUDIO_DIR = path.join(CACHE_ROOT, "audio");
-const COVER_DIR = path.join(CACHE_ROOT, "cover");
-const LYRIC_DIR = path.join(CACHE_ROOT, "lyric");
-const PODCAST_AUDIO_DIR = path.join(CACHE_ROOT, "podcast-audio");
-const DB_FILE = path.join(CACHE_ROOT, "index.sqlite");
+const storagePaths = resolveStoragePaths();
+const CACHE_ROOT = storagePaths.cacheRootDir;
+const AUDIO_DIR = storagePaths.cacheAudioDir;
+const COVER_DIR = storagePaths.cacheCoverDir;
+const LYRIC_DIR = storagePaths.cacheLyricDir;
+const PODCAST_AUDIO_DIR = storagePaths.cachePodcastAudioDir;
+const DB_FILE = storagePaths.cacheDbFile;
 const LOCAL_CACHE_AUDIO_SOURCE_PREFIX = "local-cache://";
+const S3_CACHE_AUDIO_SOURCE_PREFIX = "s3-cache://";
 const AUDIO_FILE_EXTENSIONS = new Set([".mp3", ".m4a", ".aac", ".flac", ".ape", ".wav", ".ogg"]);
 const PODCAST_DIRECT_AUDIO_EXTENSIONS = new Set([".mp3", ".m4a", ".aac"]);
 const PODCAST_TRANSCODE_BITRATE = process.env.ECHO_MUSIC_PODCAST_MP3_BITRATE || "192k";
+
+export type StoredResource =
+    | { kind: "local"; filePath: string; mimeType: string; size?: number; filename: string }
+    | { kind: "s3"; bucket: string; key: string; uri: string; mimeType: string; size?: number; filename: string };
 
 export interface CachedTrackRecord {
     songmid: string;
@@ -55,6 +61,8 @@ export interface CachedTrackStats {
     cacheWriteError: string;
     cacheWriteUpdatedAt: string;
     cacheLimit: number;
+    storageBackend: "s3" | "local";
+    storageBucket?: string;
 }
 
 export interface CachedTrackQueryResult {
@@ -85,14 +93,36 @@ type CacheWriteState = {
     updatedAt: string;
 };
 
+type StorageObjectCategory = "audio" | "cover" | "lyric" | "podcast-audio" | "meta";
+
+type TrackMetaSidecar = {
+    songmid: string;
+    songname: string;
+    singer: string;
+    albumname: string;
+    albummid: string;
+    intro: string;
+    audioSourceUrl: string;
+    audioKey: string;
+    audioSize: number;
+    duration: number;
+    coverSourceUrl: string;
+    coverKey: string;
+    requestedBy: string;
+    cachedAt: string;
+    lastPlayedAt: string;
+};
+
 const streamPipeline = promisify(pipeline);
 
 let db: DBType;
 const cacheJobs = new Map<string, CacheJobInfo>();
 const jobKeys = new Map<string, string>();
 const jobQueue: string[] = [];
-const podcastTranscodeJobs = new Map<string, Promise<string>>();
+const podcastTranscodeJobs = new Map<string, Promise<StoredResource>>();
+const workerMap = new Map<string, () => Promise<void>>();
 let jobRunning = false;
+let startupHydratePromise: Promise<void> | null = null;
 let cacheWriteState: CacheWriteState = {
     writesPaused: false,
     error: "",
@@ -107,9 +137,8 @@ function ensureCacheDirs(): void {
     }
 }
 
-
 function fileExists(filePath: string): boolean {
-    return !!filePath && fs.existsSync(filePath);
+    return !!filePath && !objectStorage.isS3Uri(filePath) && fs.existsSync(filePath);
 }
 
 function sanitizeFileSegment(value: string): string {
@@ -122,7 +151,8 @@ function getAudioExtension(sourceUrl: string): string {
         const ext = path.extname(pathname).replace(".", "").toLowerCase();
         return ext || "mp3";
     } catch {
-        return "mp3";
+        const ext = path.extname(sourceUrl).replace(".", "").toLowerCase();
+        return ext || "mp3";
     }
 }
 
@@ -132,7 +162,8 @@ function getCoverExtension(sourceUrl: string): string {
         const ext = path.extname(pathname).replace(".", "").toLowerCase();
         return ext || "jpg";
     } catch {
-        return "jpg";
+        const ext = path.extname(sourceUrl).replace(".", "").toLowerCase();
+        return ext || "jpg";
     }
 }
 
@@ -154,6 +185,39 @@ function getLyricFilePath(songmid: string): string {
 
 function getPodcastAudioFilePath(songmid: string): string {
     return path.join(PODCAST_AUDIO_DIR, `${sanitizeFileSegment(songmid)}.mp3`);
+}
+
+function getS3AudioKey(songmid: string, sourceUrlOrExt: string): string {
+    const ext = sourceUrlOrExt.startsWith(".")
+        ? sourceUrlOrExt.slice(1).toLowerCase()
+        : getAudioExtension(sourceUrlOrExt);
+    return objectStorage.buildStorageKey("audio", `${sanitizeFileSegment(songmid)}.${ext || "mp3"}`);
+}
+
+function getS3CoverKey(songmid: string, sourceUrl: string): string {
+    return objectStorage.buildStorageKey("cover", `${sanitizeFileSegment(songmid)}.${getCoverExtension(sourceUrl)}`);
+}
+
+function getS3AlbumCoverKey(albummid: string): string {
+    return objectStorage.buildStorageKey("cover", `album_${sanitizeFileSegment(albummid)}.jpg`);
+}
+
+function getS3LyricKey(songmid: string): string {
+    return objectStorage.buildStorageKey("lyric", `${sanitizeFileSegment(songmid)}.json`);
+}
+
+function getS3PodcastAudioKey(songmid: string): string {
+    return objectStorage.buildStorageKey("podcast-audio", `${sanitizeFileSegment(songmid)}.mp3`);
+}
+
+function getS3MetaKey(songmid: string): string {
+    return objectStorage.buildStorageKey("meta", `${sanitizeFileSegment(songmid)}.json`);
+}
+
+function createTempFilePath(label: string, ext: string): string {
+    const safeExt = ext.startsWith(".") ? ext : `.${ext || "tmp"}`;
+    const unique = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    return path.join(os.tmpdir(), `echo-music-${sanitizeFileSegment(label)}-${unique}${safeExt}`);
 }
 
 async function safeUnlink(filePath: string): Promise<void> {
@@ -335,6 +399,14 @@ function getFileVersion(filePath: string): string {
     }
 }
 
+function getCoverVersion(record: CachedTrackRecord): string {
+    if (objectStorage.isS3Uri(record.coverLocalPath)) {
+        const ts = Date.parse(record.lastPlayedAt || record.cachedAt || "");
+        return Number.isFinite(ts) && ts > 0 ? String(ts) : "";
+    }
+    return getFileVersion(record.coverLocalPath);
+}
+
 function inferAudioQuality(record: CachedTrackRecord): string {
     const ext = path.extname(record.audioLocalPath || record.audioSourceUrl || "").toLowerCase();
     const source = record.audioSourceUrl || "";
@@ -350,8 +422,15 @@ function inferAudioQuality(record: CachedTrackRecord): string {
     return "未知音质";
 }
 
+function isTrackAudioAvailable(record: CachedTrackRecord): boolean {
+    if (objectStorage.isS3Uri(record.audioLocalPath)) {
+        return objectStorage.isObjectStorageEnabled() && Boolean(objectStorage.parseS3Uri(record.audioLocalPath));
+    }
+    return fileExists(record.audioLocalPath);
+}
+
 function toPublicRecord(record: CachedTrackRecord) {
-    const coverVersion = getFileVersion(record.coverLocalPath);
+    const coverVersion = getCoverVersion(record);
     return {
         ...record,
         audioUrl: `/api/offline-library/audio/${encodeURIComponent(record.songmid)}`,
@@ -441,6 +520,122 @@ function getOne(sql: string, params: unknown[] = []): CachedTrackRecord | null {
     return queryRows(sql, params)[0] || null;
 }
 
+function recordStorageObject(objectKey: string, category: StorageObjectCategory, size: number): void {
+    if (!objectKey) return;
+    try {
+        db.prepare(
+            `INSERT INTO storage_objects (object_key, category, size, updated_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(object_key) DO UPDATE SET
+                 category = excluded.category,
+                 size = excluded.size,
+                 updated_at = excluded.updated_at`,
+        ).run(objectKey, category, Math.max(0, Number(size) || 0), nowIso());
+    } catch (error) {
+        logWarn(TAG, "Failed to record storage object size", {
+            objectKey,
+            category,
+            message: (error as Error)?.message,
+        });
+    }
+}
+
+function removeStorageObject(objectKey: string): void {
+    if (!objectKey) return;
+    try {
+        db.prepare("DELETE FROM storage_objects WHERE object_key = ?").run(objectKey);
+    } catch (error) {
+        logWarn(TAG, "Failed to remove storage object size record", {
+            objectKey,
+            message: (error as Error)?.message,
+        });
+    }
+}
+
+function getStorageCategorySize(category: StorageObjectCategory): number {
+    try {
+        const row = db.prepare(
+            "SELECT COALESCE(SUM(size), 0) AS total FROM storage_objects WHERE category = ?",
+        ).get(category) as { total: number } | undefined;
+        return Number(row?.total || 0);
+    } catch {
+        return 0;
+    }
+}
+
+function classifyStorageKey(objectKey: string): StorageObjectCategory | null {
+    const prefix = objectStorage.getObjectStorageConfig().prefix;
+    const relative = prefix && objectKey.startsWith(`${prefix}/`)
+        ? objectKey.slice(prefix.length + 1)
+        : objectKey;
+
+    if (relative.startsWith("audio/")) return "audio";
+    if (relative.startsWith("cover/")) return "cover";
+    if (relative.startsWith("lyric/")) return "lyric";
+    if (relative.startsWith("podcast-audio/")) return "podcast-audio";
+    if (relative.startsWith("meta/")) return "meta";
+    return null;
+}
+
+function reconcileStorageObjectsFromS3List(objects: objectStorage.S3ListedObject[]): void {
+    try {
+        const tx = db.transaction((items: objectStorage.S3ListedObject[]) => {
+            db.prepare("DELETE FROM storage_objects").run();
+            const insert = db.prepare(
+                `INSERT INTO storage_objects (object_key, category, size, updated_at)
+                 VALUES (?, ?, ?, ?)`,
+            );
+            const now = nowIso();
+            for (const item of items) {
+                const category = classifyStorageKey(item.key);
+                if (!category) continue;
+                insert.run(item.key, category, Math.max(0, Number(item.size) || 0), now);
+            }
+        });
+        tx(objects);
+    } catch (error) {
+        logWarn(TAG, "Failed to reconcile storage_objects from S3 listing", {
+            message: (error as Error)?.message,
+        });
+    }
+}
+
+async function writeTrackMetaSidecar(record: CachedTrackRecord): Promise<void> {
+    if (!objectStorage.isObjectStorageEnabled()) return;
+    const parsedAudio = objectStorage.parseS3Uri(record.audioLocalPath);
+    const parsedCover = objectStorage.parseS3Uri(record.coverLocalPath);
+    const sidecar: TrackMetaSidecar = {
+        songmid: record.songmid,
+        songname: record.songname,
+        singer: record.singer,
+        albumname: record.albumname,
+        albummid: record.albummid,
+        intro: record.intro,
+        audioSourceUrl: record.audioSourceUrl,
+        audioKey: parsedAudio?.key || "",
+        audioSize: record.audioSize,
+        duration: record.duration,
+        coverSourceUrl: record.coverSourceUrl,
+        coverKey: parsedCover?.key || "",
+        requestedBy: record.requestedBy,
+        cachedAt: record.cachedAt,
+        lastPlayedAt: record.lastPlayedAt,
+    };
+
+    const metaKey = getS3MetaKey(record.songmid);
+    const payload = Buffer.from(JSON.stringify(sidecar), "utf8");
+    try {
+        const size = await objectStorage.putBuffer(metaKey, payload, "application/json; charset=utf-8");
+        recordStorageObject(metaKey, "meta", size);
+    } catch (error) {
+        logWarn(TAG, "Failed to write track metadata sidecar to S3", {
+            songmid: record.songmid,
+            metaKey,
+            message: (error as Error)?.message,
+        });
+    }
+}
+
 function updateCoverFields(songmid: string, coverSourceUrl: string, coverLocalPath: string): void {
     if (!songmid || !coverLocalPath) return;
     try {
@@ -450,6 +645,10 @@ function updateCoverFields(songmid: string, coverSourceUrl: string, coverLocalPa
                  cover_local_path = ?
              WHERE songmid = ?`,
         ).run(coverSourceUrl, coverLocalPath, songmid);
+        const updated = getOne("SELECT * FROM cached_tracks WHERE songmid = ?", [songmid]);
+        if (updated && objectStorage.isS3Uri(coverLocalPath)) {
+            void writeTrackMetaSidecar(updated);
+        }
     } catch (error) {
         logWarn(TAG, "Failed to update cached cover fields", {
             songmid,
@@ -462,10 +661,11 @@ function updateCoverFields(songmid: string, coverSourceUrl: string, coverLocalPa
 async function downloadFile(sourceUrl: string, targetPath: string): Promise<number> {
     const response = await axios.get(sourceUrl, {
         responseType: "stream",
-        timeout: 30000,
-        maxRedirects: 5,
+        timeout: config.api.qqMusicTimeoutMs,
+        maxRedirects: config.api.maxRedirects,
     });
 
+    await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
     const tmpPath = `${targetPath}.tmp`;
     try {
         await streamPipeline(response.data, fs.createWriteStream(tmpPath));
@@ -477,6 +677,15 @@ async function downloadFile(sourceUrl: string, targetPath: string): Promise<numb
         }
         throw error;
     }
+}
+
+async function downloadBuffer(sourceUrl: string): Promise<Buffer> {
+    const response = await axios.get<ArrayBuffer>(sourceUrl, {
+        responseType: "arraybuffer",
+        timeout: config.api.qqMusicTimeoutMs,
+        maxRedirects: config.api.maxRedirects,
+    });
+    return Buffer.from(response.data);
 }
 
 async function runFfmpegTranscode(inputPath: string, outputPath: string): Promise<void> {
@@ -530,51 +739,172 @@ function canUseAudioDirectlyForPodcast(filePath: string): boolean {
     return PODCAST_DIRECT_AUDIO_EXTENSIONS.has(path.extname(filePath).toLowerCase());
 }
 
-export async function getOrCreatePodcastAudioFile(songmid: string): Promise<{
-    filePath: string;
+export async function getOrCreatePodcastAudioResource(
+    songmid: string,
+    knownPodcastObjects?: Map<string, number>,
+): Promise<{
+    resource: StoredResource;
     size: number;
     mimeType: string;
 } | null> {
     const record = getOne("SELECT * FROM cached_tracks WHERE songmid = ?", [songmid]);
-    if (!record || !fileExists(record.audioLocalPath)) {
+    const audioResource = getCachedAudioResource(songmid);
+    if (!record || !audioResource) {
         return null;
     }
 
-    if (canUseAudioDirectlyForPodcast(record.audioLocalPath)) {
+    if (canUseAudioDirectlyForPodcast(audioResource.filename)) {
+        const size = audioResource.kind === "local"
+            ? fs.statSync(audioResource.filePath).size
+            : (audioResource.size || record.audioSize);
         return {
-            filePath: record.audioLocalPath,
-            size: fs.statSync(record.audioLocalPath).size,
-            mimeType: getPodcastMimeType(record.audioLocalPath),
+            resource: audioResource,
+            size,
+            mimeType: getPodcastMimeType(audioResource.filename),
         };
+    }
+
+    if (objectStorage.isObjectStorageEnabled()) {
+        const cfg = objectStorage.getObjectStorageConfig();
+        const podcastKey = getS3PodcastAudioKey(songmid);
+        const podcastUri = objectStorage.toS3Uri(cfg.bucket, podcastKey);
+        const knownSize = knownPodcastObjects?.get(podcastKey);
+        if (knownSize !== undefined) {
+            return {
+                resource: {
+                    kind: "s3",
+                    bucket: cfg.bucket,
+                    key: podcastKey,
+                    uri: podcastUri,
+                    mimeType: "audio/mpeg",
+                    size: knownSize,
+                    filename: path.basename(podcastKey),
+                },
+                size: knownSize,
+                mimeType: "audio/mpeg",
+            };
+        }
+
+        const existingHead = await objectStorage.headObject(podcastKey);
+        if (existingHead) {
+            recordStorageObject(podcastKey, "podcast-audio", existingHead.contentLength);
+            return {
+                resource: {
+                    kind: "s3",
+                    bucket: cfg.bucket,
+                    key: podcastKey,
+                    uri: podcastUri,
+                    mimeType: "audio/mpeg",
+                    size: existingHead.contentLength,
+                    filename: path.basename(podcastKey),
+                },
+                size: existingHead.contentLength,
+                mimeType: "audio/mpeg",
+            };
+        }
+
+        const existingJob = podcastTranscodeJobs.get(songmid);
+        const transcodeJob = existingJob || (async (): Promise<StoredResource> => {
+            const tempInput = audioResource.kind === "s3"
+                ? createTempFilePath(`podcast-in-${songmid}`, path.extname(audioResource.filename) || ".audio")
+                : "";
+            const tempOutput = createTempFilePath(`podcast-out-${songmid}`, ".mp3");
+
+            try {
+                const inputPath = audioResource.kind === "s3"
+                    ? (await objectStorage.downloadObjectToFile(audioResource.key, tempInput, audioResource.bucket), tempInput)
+                    : audioResource.filePath;
+
+                await runFfmpegTranscode(inputPath, tempOutput);
+                const uploadedSize = await objectStorage.putFile(podcastKey, tempOutput, "audio/mpeg");
+                recordStorageObject(podcastKey, "podcast-audio", uploadedSize);
+                logInfo(TAG, "Uploaded podcast MP3 audio to S3", {
+                    songmid,
+                    podcastKey,
+                    uploadedSize,
+                    bitrate: PODCAST_TRANSCODE_BITRATE,
+                });
+                return {
+                    kind: "s3",
+                    bucket: cfg.bucket,
+                    key: podcastKey,
+                    uri: podcastUri,
+                    mimeType: "audio/mpeg",
+                    size: uploadedSize,
+                    filename: path.basename(podcastKey),
+                };
+            } catch (error) {
+                logError(TAG, "Failed to create podcast MP3 audio for S3", error, {
+                    songmid,
+                    podcastKey,
+                });
+                throw error;
+            } finally {
+                if (tempInput) await safeUnlink(tempInput);
+                await safeUnlink(`${tempOutput}.tmp`);
+                await safeUnlink(tempOutput);
+            }
+        })();
+
+        if (!existingJob) {
+            podcastTranscodeJobs.set(songmid, transcodeJob);
+        }
+
+        try {
+            const resource = await transcodeJob;
+            return {
+                resource,
+                size: Number(resource.size || 0),
+                mimeType: "audio/mpeg",
+            };
+        } finally {
+            if (!existingJob) {
+                podcastTranscodeJobs.delete(songmid);
+            }
+        }
     }
 
     ensureCacheDirs();
     const outputPath = getPodcastAudioFilePath(songmid);
     if (fileExists(outputPath)) {
+        const size = fs.statSync(outputPath).size;
         return {
-            filePath: outputPath,
-            size: fs.statSync(outputPath).size,
+            resource: {
+                kind: "local",
+                filePath: outputPath,
+                mimeType: "audio/mpeg",
+                size,
+                filename: path.basename(outputPath),
+            },
+            size,
             mimeType: "audio/mpeg",
         };
     }
 
     const existingJob = podcastTranscodeJobs.get(songmid);
-    const transcodeJob = existingJob || (async () => {
+    const transcodeJob = existingJob || (async (): Promise<StoredResource> => {
         try {
-            await runFfmpegTranscode(record.audioLocalPath, outputPath);
+            const inputPath = audioResource.kind === "local" ? audioResource.filePath : "";
+            await runFfmpegTranscode(inputPath, outputPath);
+            const size = fs.statSync(outputPath).size;
             logInfo(TAG, "Created podcast MP3 audio", {
                 songmid,
-                sourcePath: record.audioLocalPath,
+                sourcePath: inputPath,
                 outputPath,
                 bitrate: PODCAST_TRANSCODE_BITRATE,
             });
-            return outputPath;
+            return {
+                kind: "local",
+                filePath: outputPath,
+                mimeType: "audio/mpeg",
+                size,
+                filename: path.basename(outputPath),
+            };
         } catch (error) {
             await safeUnlink(`${outputPath}.tmp`);
             await safeUnlink(outputPath);
             logError(TAG, "Failed to create podcast MP3 audio", error, {
                 songmid,
-                sourcePath: record.audioLocalPath,
                 outputPath,
             });
             throw error;
@@ -586,10 +916,11 @@ export async function getOrCreatePodcastAudioFile(songmid: string): Promise<{
     }
 
     try {
-        const filePath = await transcodeJob;
+        const resource = await transcodeJob;
+        const size = resource.kind === "local" ? fs.statSync(resource.filePath).size : Number(resource.size || 0);
         return {
-            filePath,
-            size: fs.statSync(filePath).size,
+            resource,
+            size,
             mimeType: "audio/mpeg",
         };
     } finally {
@@ -597,6 +928,20 @@ export async function getOrCreatePodcastAudioFile(songmid: string): Promise<{
             podcastTranscodeJobs.delete(songmid);
         }
     }
+}
+
+export async function getOrCreatePodcastAudioFile(songmid: string): Promise<{
+    filePath: string;
+    size: number;
+    mimeType: string;
+} | null> {
+    const result = await getOrCreatePodcastAudioResource(songmid);
+    if (!result) return null;
+    return {
+        filePath: result.resource.kind === "local" ? result.resource.filePath : result.resource.uri,
+        size: result.size,
+        mimeType: result.mimeType,
+    };
 }
 
 function getDirectorySize(dir: string): number {
@@ -631,11 +976,41 @@ function extractLyricPayload(lyricData: any) {
 
 export async function getOrCacheLyric(songmid: string): Promise<{ lyric: string; trans: string; cached: boolean }> {
     if (!songmid) return { lyric: "", trans: "", cached: false };
-    ensureCacheDirs();
+
+    const s3Enabled = objectStorage.isObjectStorageEnabled();
+    const s3LyricKey = s3Enabled ? getS3LyricKey(songmid) : "";
     const lyricPath = getLyricFilePath(songmid);
+
+    if (s3Enabled) {
+        try {
+            const buffer = await objectStorage.getObjectBuffer(s3LyricKey);
+            if (buffer) {
+                const cached = JSON.parse(buffer.toString("utf8"));
+                recordStorageObject(s3LyricKey, "lyric", buffer.length);
+                return {
+                    lyric: String(cached.lyric || ""),
+                    trans: String(cached.trans || ""),
+                    cached: true,
+                };
+            }
+        } catch (error) {
+            logWarn(TAG, "Failed to read cached lyric from S3", {
+                songmid,
+                s3LyricKey,
+                message: (error as Error)?.message,
+            });
+        }
+    }
+
     if (fileExists(lyricPath)) {
         try {
-            const cached = JSON.parse(await fs.promises.readFile(lyricPath, "utf8"));
+            const raw = await fs.promises.readFile(lyricPath, "utf8");
+            const cached = JSON.parse(raw);
+            if (s3Enabled) {
+                const buf = Buffer.from(raw, "utf8");
+                await objectStorage.putBuffer(s3LyricKey, buf, "application/json; charset=utf-8").catch(() => 0);
+                recordStorageObject(s3LyricKey, "lyric", buf.length);
+            }
             return {
                 lyric: String(cached.lyric || ""),
                 trans: String(cached.trans || ""),
@@ -653,12 +1028,23 @@ export async function getOrCacheLyric(songmid: string): Promise<{ lyric: string;
 
     const lyricData = await qqMusicService.getLyric(songmid);
     const payload = extractLyricPayload(lyricData);
+    const serialized = JSON.stringify({ ...payload, songmid, cachedAt: nowIso() });
+
+    if (s3Enabled) {
+        try {
+            const buf = Buffer.from(serialized, "utf8");
+            const size = await objectStorage.putBuffer(s3LyricKey, buf, "application/json; charset=utf-8");
+            recordStorageObject(s3LyricKey, "lyric", size);
+            logInfo(TAG, "Cached lyric file to S3", { songmid, s3LyricKey, size });
+        } catch (error) {
+            logWarn(TAG, "Failed to cache lyric file to S3", { songmid, s3LyricKey, message: (error as Error)?.message });
+        }
+        return { ...payload, cached: false };
+    }
+
+    ensureCacheDirs();
     try {
-        await fs.promises.writeFile(
-            lyricPath,
-            JSON.stringify({ ...payload, songmid, cachedAt: nowIso() }),
-            "utf8",
-        );
+        await fs.promises.writeFile(lyricPath, serialized, "utf8");
         logInfo(TAG, "Cached lyric file", { songmid, lyricPath });
     } catch (error) {
         if (isNoSpaceError(error)) {
@@ -669,30 +1055,111 @@ export async function getOrCacheLyric(songmid: string): Promise<{ lyric: string;
     return { ...payload, cached: false };
 }
 
-export async function getOrCacheCoverFile(
+export async function getOrCacheCoverResource(
     songmid: string,
     albummid = "",
     options: { force?: boolean; forceDownload?: boolean } = {},
-): Promise<string | null> {
+): Promise<StoredResource | null> {
     const record = songmid ? getOne("SELECT * FROM cached_tracks WHERE songmid = ?", [songmid]) : null;
-    const existing = !options.force && record?.coverLocalPath && fileExists(record.coverLocalPath)
-        ? record.coverLocalPath
-        : null;
-    if (existing) return existing;
+    const s3Enabled = objectStorage.isObjectStorageEnabled();
+
+    if (!options.force && record?.coverLocalPath) {
+        if (objectStorage.isS3Uri(record.coverLocalPath)) {
+            const parsed = objectStorage.parseS3Uri(record.coverLocalPath);
+            if (parsed && s3Enabled) {
+                return {
+                    kind: "s3",
+                    bucket: parsed.bucket,
+                    key: parsed.key,
+                    uri: record.coverLocalPath,
+                    mimeType: objectStorage.getMimeType(parsed.key),
+                    filename: path.basename(parsed.key),
+                };
+            }
+        } else if (fileExists(record.coverLocalPath)) {
+            return {
+                kind: "local",
+                filePath: record.coverLocalPath,
+                mimeType: objectStorage.getMimeType(record.coverLocalPath),
+                filename: path.basename(record.coverLocalPath),
+            };
+        }
+    }
 
     const resolvedAlbumMid = albummid || record?.albummid || "";
     if (!resolvedAlbumMid) return null;
 
-    ensureCacheDirs();
-    const coverPath = getAlbumCoverFilePath(resolvedAlbumMid);
     const coverSourceUrl = getCoverSourceUrlByAlbumMid(resolvedAlbumMid);
     if (!coverSourceUrl) return null;
+
+    if (s3Enabled) {
+        const cfg = objectStorage.getObjectStorageConfig();
+        const coverKey = getS3AlbumCoverKey(resolvedAlbumMid);
+        const coverUri = objectStorage.toS3Uri(cfg.bucket, coverKey);
+
+        if (!options.forceDownload) {
+            const meta = await objectStorage.headObject(coverKey);
+            if (meta) {
+                recordStorageObject(coverKey, "cover", meta.contentLength);
+                if (record && record.coverLocalPath !== coverUri) {
+                    updateCoverFields(songmid, coverSourceUrl, coverUri);
+                }
+                return {
+                    kind: "s3",
+                    bucket: cfg.bucket,
+                    key: coverKey,
+                    uri: coverUri,
+                    mimeType: meta.contentType || "image/jpeg",
+                    size: meta.contentLength,
+                    filename: path.basename(coverKey),
+                };
+            }
+        }
+
+        if (isCacheLimitReached()) {
+            logWarn(TAG, "Cache limit reached, skipping album cover download", { songmid, albummid: resolvedAlbumMid });
+            return null;
+        }
+
+        try {
+            const buffer = await downloadBuffer(coverSourceUrl);
+            const size = await objectStorage.putBuffer(coverKey, buffer, "image/jpeg");
+            recordStorageObject(coverKey, "cover", size);
+            updateCoverFields(songmid, coverSourceUrl, coverUri);
+            logInfo(TAG, "Cached album cover file to S3", { songmid, albummid: resolvedAlbumMid, coverKey, size });
+            return {
+                kind: "s3",
+                bucket: cfg.bucket,
+                key: coverKey,
+                uri: coverUri,
+                mimeType: "image/jpeg",
+                size,
+                filename: path.basename(coverKey),
+            };
+        } catch (error) {
+            logWarn(TAG, "Failed to cache album cover file to S3", {
+                songmid,
+                albummid: resolvedAlbumMid,
+                coverSourceUrl,
+                message: (error as Error)?.message,
+            });
+            return null;
+        }
+    }
+
+    ensureCacheDirs();
+    const coverPath = getAlbumCoverFilePath(resolvedAlbumMid);
 
     if (fileExists(coverPath) && !options.forceDownload) {
         if (record && record.coverLocalPath !== coverPath) {
             updateCoverFields(songmid, coverSourceUrl, coverPath);
         }
-        return coverPath;
+        return {
+            kind: "local",
+            filePath: coverPath,
+            mimeType: objectStorage.getMimeType(coverPath),
+            filename: path.basename(coverPath),
+        };
     }
 
     if (isCacheLimitReached()) {
@@ -704,7 +1171,12 @@ export async function getOrCacheCoverFile(
         await downloadFile(coverSourceUrl, coverPath);
         updateCoverFields(songmid, coverSourceUrl, coverPath);
         logInfo(TAG, "Cached album cover file", { songmid, albummid: resolvedAlbumMid, coverPath });
-        return coverPath;
+        return {
+            kind: "local",
+            filePath: coverPath,
+            mimeType: objectStorage.getMimeType(coverPath),
+            filename: path.basename(coverPath),
+        };
     } catch (error) {
         if (isNoSpaceError(error)) {
             pauseCacheWrites(error);
@@ -717,6 +1189,16 @@ export async function getOrCacheCoverFile(
         });
         return null;
     }
+}
+
+export async function getOrCacheCoverFile(
+    songmid: string,
+    albummid = "",
+    options: { force?: boolean; forceDownload?: boolean } = {},
+): Promise<string | null> {
+    const resource = await getOrCacheCoverResource(songmid, albummid, options);
+    if (!resource) return null;
+    return resource.kind === "local" ? resource.filePath : resource.uri;
 }
 
 async function resolveLyricSnippet(songmid: string): Promise<string> {
@@ -738,9 +1220,8 @@ async function performCacheSong(song: Song, audioUrl: string): Promise<void> {
         throw new Error(cacheWriteState.error || "Cache writes are paused because storage is full");
     }
 
-    ensureCacheDirs();
     const existing = getOne("SELECT * FROM cached_tracks WHERE songmid = ?", [song.songmid]);
-    
+
     // If it's a completely new track and cache limit is reached, reject immediately
     if (!existing && isCacheLimitReached()) {
         throw new Error("缓存已达到设置的上限，无法写入新歌曲");
@@ -748,47 +1229,116 @@ async function performCacheSong(song: Song, audioUrl: string): Promise<void> {
 
     const now = nowIso();
     const normalized = normalizeTrackTextFields(song, existing);
-    const audioPath = getAudioFilePath(song.songmid, audioUrl);
     const coverSourceUrl = getCoverSourceUrl(song);
-    const coverPath = coverSourceUrl ? getCoverFilePath(song.songmid, coverSourceUrl) : "";
     const lyricSnippet = await resolveLyricSnippet(song.songmid);
 
+    let audioLocalPath = "";
     let audioSize = 0;
-    if (!fileExists(audioPath)) {
-        if (isCacheLimitReached()) {
-            throw new Error("缓存已达到设置的上限，无法下载音频");
-        }
-        try {
-            audioSize = await downloadFile(audioUrl, audioPath);
-        } catch (error) {
-            if (isNoSpaceError(error)) {
-                pauseCacheWrites(error);
-            }
-            throw error;
-        }
-        logInfo(TAG, "Cached audio file", { songmid: song.songmid, audioPath, audioSize });
-    } else {
-        audioSize = fs.statSync(audioPath).size;
-    }
+    let coverLocalPath = "";
 
-    if (coverSourceUrl && !fileExists(coverPath)) {
-        if (isCacheLimitReached()) {
-            logWarn(TAG, "Cache limit reached, skipping cover download", { songmid: song.songmid });
-        } else {
+    if (objectStorage.isObjectStorageEnabled()) {
+        const cfg = objectStorage.getObjectStorageConfig();
+        const audioExt = getAudioExtension(audioUrl);
+        const audioKey = getS3AudioKey(song.songmid, audioUrl);
+        audioLocalPath = objectStorage.toS3Uri(cfg.bucket, audioKey);
+
+        const existingAudio = await objectStorage.headObject(audioKey);
+        if (!existingAudio) {
+            if (isCacheLimitReached()) {
+                throw new Error("缓存已达到设置的上限，无法下载音频");
+            }
+            const tmpAudio = createTempFilePath(`audio-${song.songmid}`, `.${audioExt}`);
             try {
-                await downloadFile(coverSourceUrl, coverPath);
-                logInfo(TAG, "Cached cover file", { songmid: song.songmid, coverPath });
+                await downloadFile(audioUrl, tmpAudio);
+                audioSize = await objectStorage.putFile(audioKey, tmpAudio, objectStorage.getMimeType(`.${audioExt}`));
+                recordStorageObject(audioKey, "audio", audioSize);
+                logInfo(TAG, "Cached audio file to S3", { songmid: song.songmid, audioKey, audioSize });
             } catch (error) {
                 if (isNoSpaceError(error)) {
                     pauseCacheWrites(error);
                 }
-                logWarn(TAG, "Failed to cache cover file", {
-                    songmid: song.songmid,
-                    coverSourceUrl,
-                    message: (error as Error)?.message,
-                });
+                throw error;
+            } finally {
+                await safeUnlink(`${tmpAudio}.tmp`);
+                await safeUnlink(tmpAudio);
+            }
+        } else {
+            audioSize = existingAudio.contentLength;
+            recordStorageObject(audioKey, "audio", audioSize);
+        }
+
+        if (coverSourceUrl) {
+            const coverKey = getS3CoverKey(song.songmid, coverSourceUrl);
+            const coverUri = objectStorage.toS3Uri(cfg.bucket, coverKey);
+            const existingCover = await objectStorage.headObject(coverKey);
+            if (existingCover) {
+                recordStorageObject(coverKey, "cover", existingCover.contentLength);
+                coverLocalPath = coverUri;
+            } else if (isCacheLimitReached()) {
+                logWarn(TAG, "Cache limit reached, skipping cover download", { songmid: song.songmid });
+            } else {
+                try {
+                    const coverBuf = await downloadBuffer(coverSourceUrl);
+                    const coverSize = await objectStorage.putBuffer(
+                        coverKey,
+                        coverBuf,
+                        objectStorage.getMimeType(coverKey),
+                    );
+                    recordStorageObject(coverKey, "cover", coverSize);
+                    coverLocalPath = coverUri;
+                    logInfo(TAG, "Cached cover file to S3", { songmid: song.songmid, coverKey, coverSize });
+                } catch (error) {
+                    logWarn(TAG, "Failed to cache cover file to S3", {
+                        songmid: song.songmid,
+                        coverSourceUrl,
+                        message: (error as Error)?.message,
+                    });
+                }
             }
         }
+    } else {
+        ensureCacheDirs();
+        const audioPath = getAudioFilePath(song.songmid, audioUrl);
+        const coverPath = coverSourceUrl ? getCoverFilePath(song.songmid, coverSourceUrl) : "";
+
+        if (!fileExists(audioPath)) {
+            if (isCacheLimitReached()) {
+                throw new Error("缓存已达到设置的上限，无法下载音频");
+            }
+            try {
+                audioSize = await downloadFile(audioUrl, audioPath);
+            } catch (error) {
+                if (isNoSpaceError(error)) {
+                    pauseCacheWrites(error);
+                }
+                throw error;
+            }
+            logInfo(TAG, "Cached audio file", { songmid: song.songmid, audioPath, audioSize });
+        } else {
+            audioSize = fs.statSync(audioPath).size;
+        }
+        audioLocalPath = audioPath;
+
+        if (coverSourceUrl && !fileExists(coverPath)) {
+            if (isCacheLimitReached()) {
+                logWarn(TAG, "Cache limit reached, skipping cover download", { songmid: song.songmid });
+            } else {
+                try {
+                    await downloadFile(coverSourceUrl, coverPath);
+                    logInfo(TAG, "Cached cover file", { songmid: song.songmid, coverPath });
+                } catch (error) {
+                    if (isNoSpaceError(error)) {
+                        pauseCacheWrites(error);
+                    }
+                    logWarn(TAG, "Failed to cache cover file", {
+                        songmid: song.songmid,
+                        coverSourceUrl,
+                        message: (error as Error)?.message,
+                    });
+                }
+            }
+        }
+        coverLocalPath = fileExists(coverPath) ? coverPath : "";
     }
 
     const recordPayload: CachedTrackRecord = {
@@ -804,11 +1354,11 @@ async function performCacheSong(song: Song, audioUrl: string): Promise<void> {
             albumname: normalized.albumname,
         }, lyricSnippet),
         audioSourceUrl: audioUrl,
-        audioLocalPath: audioPath,
+        audioLocalPath,
         audioSize,
         duration: Number((song as any).interval || existing?.duration || 0),
         coverSourceUrl,
-        coverLocalPath: fileExists(coverPath) ? coverPath : "",
+        coverLocalPath,
         requestedBy: normalized.requestedBy,
         cachedAt: existing?.cachedAt || now,
         lastPlayedAt: now,
@@ -854,6 +1404,9 @@ async function performCacheSong(song: Song, audioUrl: string): Promise<void> {
     }
 
     upsertRecord(recordPayload);
+    if (objectStorage.isObjectStorageEnabled()) {
+        await writeTrackMetaSidecar(recordPayload);
+    }
 }
 
 function enqueueJob(
@@ -887,8 +1440,6 @@ function enqueueJob(
     void runNextJob();
     return job;
 }
-
-const workerMap = new Map<string, () => Promise<void>>();
 
 async function runNextJob(): Promise<void> {
     if (jobRunning) {
@@ -1000,6 +1551,14 @@ function createSchema(): void {
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS storage_objects (
+            object_key TEXT PRIMARY KEY,
+            category TEXT NOT NULL,
+            size INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_storage_objects_category ON storage_objects(category);
     `);
     // Migration: add duration column to existing databases
     try {
@@ -1045,8 +1604,21 @@ export function isCacheLimitReached(): boolean {
 ensureCacheDirs();
 // @ts-ignore
 db = new Database(DB_FILE);
-db.pragma('journal_mode = WAL');
+db.pragma("journal_mode = WAL");
 createSchema();
+
+if (objectStorage.isObjectStorageEnabled()) {
+    const objCfg = objectStorage.getObjectStorageConfig();
+    logInfo(TAG, "Object storage backend enabled", {
+        endpoint: objCfg.endpoint,
+        region: objCfg.region,
+        bucket: objCfg.bucket,
+        prefix: objCfg.prefix,
+        serveMode: objCfg.serveMode,
+    });
+} else if (objectStorage.getObjectStorageConfig().driver === "s3") {
+    logWarn(TAG, "Storage driver set to s3, but endpoint/bucket/credentials are incomplete; falling back to local disk");
+}
 
 export function shutdown(): void {
     try {
@@ -1076,6 +1648,25 @@ export async function cachePlayedSong(song: Song, audioUrl: string): Promise<voi
     });
 }
 
+async function deleteResourceReference(location: string): Promise<void> {
+    if (!location) return;
+    if (objectStorage.isS3Uri(location)) {
+        const parsed = objectStorage.parseS3Uri(location);
+        if (parsed && objectStorage.isObjectStorageEnabled()) {
+            await objectStorage.deleteObject(parsed.key, parsed.bucket);
+            removeStorageObject(parsed.key);
+        }
+        return;
+    }
+    await safeUnlink(location);
+}
+
+function isCoverReferencedByOtherTracks(coverLocation: string, excludedSongmids: Set<string>): boolean {
+    if (!coverLocation) return false;
+    const rows = queryRows("SELECT * FROM cached_tracks WHERE cover_local_path = ?", [coverLocation]);
+    return rows.some((row) => !excludedSongmids.has(row.songmid));
+}
+
 export function enqueueRecacheTrack(songmid: string): CacheJobInfo | null {
     const record = getOne("SELECT * FROM cached_tracks WHERE songmid = ?", [songmid]);
     if (!record) {
@@ -1083,18 +1674,31 @@ export function enqueueRecacheTrack(songmid: string): CacheJobInfo | null {
     }
 
     return enqueueJob("recache", songmid, async () => {
-        if (record.audioSourceUrl.startsWith(LOCAL_CACHE_AUDIO_SOURCE_PREFIX)) {
-            await safeUnlink(record.coverLocalPath);
-            await safeUnlink(getLyricFilePath(songmid));
-            await safeUnlink(getPodcastAudioFilePath(songmid));
+        const isSelfCachedSource =
+            record.audioSourceUrl.startsWith(LOCAL_CACHE_AUDIO_SOURCE_PREFIX) ||
+            record.audioSourceUrl.startsWith(S3_CACHE_AUDIO_SOURCE_PREFIX);
+
+        if (!isCoverReferencedByOtherTracks(record.coverLocalPath, new Set([songmid]))) {
+            await deleteResourceReference(record.coverLocalPath);
+        }
+        await safeUnlink(getLyricFilePath(songmid));
+        await safeUnlink(getPodcastAudioFilePath(songmid));
+
+        if (objectStorage.isObjectStorageEnabled()) {
+            const lyricKey = getS3LyricKey(songmid);
+            const podcastKey = getS3PodcastAudioKey(songmid);
+            await objectStorage.deleteObject(lyricKey);
+            await objectStorage.deleteObject(podcastKey);
+            removeStorageObject(lyricKey);
+            removeStorageObject(podcastKey);
+        }
+
+        if (isSelfCachedSource) {
             await verifyAndRebuildTrackCache(record);
             return;
         }
 
-        await safeUnlink(record.audioLocalPath);
-        await safeUnlink(record.coverLocalPath);
-        await safeUnlink(getLyricFilePath(songmid));
-        await safeUnlink(getPodcastAudioFilePath(songmid));
+        await deleteResourceReference(record.audioLocalPath);
 
         const song: Song = {
             id: songmid,
@@ -1117,6 +1721,7 @@ export function getCacheJob(jobId: string): CacheJobInfo | null {
 
 async function deleteTracks(songmids: string[]): Promise<number> {
     const uniqueSongmids = Array.from(new Set(songmids.filter(Boolean)));
+    const excludedSet = new Set(uniqueSongmids);
     let removedCount = 0;
 
     for (const songmid of uniqueSongmids) {
@@ -1125,10 +1730,25 @@ async function deleteTracks(songmids: string[]): Promise<number> {
             continue;
         }
 
-        await safeUnlink(record.audioLocalPath);
-        await safeUnlink(record.coverLocalPath);
+        await deleteResourceReference(record.audioLocalPath);
+        if (!isCoverReferencedByOtherTracks(record.coverLocalPath, excludedSet)) {
+            await deleteResourceReference(record.coverLocalPath);
+        }
         await safeUnlink(getLyricFilePath(songmid));
         await safeUnlink(getPodcastAudioFilePath(songmid));
+
+        if (objectStorage.isObjectStorageEnabled()) {
+            const lyricKey = getS3LyricKey(songmid);
+            const podcastKey = getS3PodcastAudioKey(songmid);
+            const metaKey = getS3MetaKey(songmid);
+            await objectStorage.deleteObject(lyricKey);
+            await objectStorage.deleteObject(podcastKey);
+            await objectStorage.deleteObject(metaKey);
+            removeStorageObject(lyricKey);
+            removeStorageObject(podcastKey);
+            removeStorageObject(metaKey);
+        }
+
         db.prepare("DELETE FROM cached_tracks WHERE songmid = ?").run(songmid);
         removedCount += 1;
     }
@@ -1172,22 +1792,83 @@ export function enqueueDeleteTracks(songmids: string[]): CacheJobInfo | null {
     });
 }
 
-async function verifyAndRebuildTrackCache(record: CachedTrackRecord): Promise<void> {
+async function migrateLocalTrackToS3IfNeeded(record: CachedTrackRecord): Promise<CachedTrackRecord> {
+    if (!objectStorage.isObjectStorageEnabled()) {
+        return record;
+    }
+    if (objectStorage.isS3Uri(record.audioLocalPath) || !fileExists(record.audioLocalPath)) {
+        return record;
+    }
+
+    const cfg = objectStorage.getObjectStorageConfig();
+    const ext = path.extname(record.audioLocalPath) || `.${getAudioExtension(record.audioSourceUrl)}`;
+    const audioKey = getS3AudioKey(record.songmid, ext);
+    const audioUri = objectStorage.toS3Uri(cfg.bucket, audioKey);
+
+    let audioSize = record.audioSize;
+    const existingAudio = await objectStorage.headObject(audioKey);
+    if (!existingAudio) {
+        audioSize = await objectStorage.putFile(audioKey, record.audioLocalPath, objectStorage.getMimeType(ext));
+    } else {
+        audioSize = existingAudio.contentLength;
+    }
+    recordStorageObject(audioKey, "audio", audioSize);
+
+    let coverLocalPath = record.coverLocalPath;
+    if (coverLocalPath && !objectStorage.isS3Uri(coverLocalPath) && fileExists(coverLocalPath)) {
+        const coverExt = path.extname(coverLocalPath) || ".jpg";
+        const coverKey = path.basename(coverLocalPath).startsWith("album_") && record.albummid
+            ? getS3AlbumCoverKey(record.albummid)
+            : getS3CoverKey(record.songmid, coverExt);
+        const coverUri = objectStorage.toS3Uri(cfg.bucket, coverKey);
+        const existingCover = await objectStorage.headObject(coverKey);
+        const coverSize = existingCover
+            ? existingCover.contentLength
+            : await objectStorage.putFile(coverKey, coverLocalPath, objectStorage.getMimeType(coverExt));
+        recordStorageObject(coverKey, "cover", coverSize);
+        coverLocalPath = coverUri;
+    }
+
+    const lyricPath = getLyricFilePath(record.songmid);
+    if (fileExists(lyricPath)) {
+        const lyricKey = getS3LyricKey(record.songmid);
+        if (!(await objectStorage.objectExists(lyricKey))) {
+            const lyricSize = await objectStorage.putFile(lyricKey, lyricPath, "application/json; charset=utf-8");
+            recordStorageObject(lyricKey, "lyric", lyricSize);
+        }
+    }
+
+    const updated: CachedTrackRecord = {
+        ...record,
+        audioLocalPath: audioUri,
+        audioSize,
+        coverLocalPath,
+    };
+    upsertRecord(updated);
+    await writeTrackMetaSidecar(updated);
+    logInfo(TAG, "Migrated local cached track to S3", { songmid: record.songmid, audioKey });
+    return updated;
+}
+
+async function verifyAndRebuildTrackCache(initialRecord: CachedTrackRecord): Promise<void> {
+    const record = await migrateLocalTrackToS3IfNeeded(initialRecord);
+    const s3Enabled = objectStorage.isObjectStorageEnabled();
+
     let dbUpdated = false;
     const freshSong = await resolveFreshSongMetadata(record);
     const normalized = normalizeTrackTextFields(freshSong, record);
     const freshAlbumMid = freshSong.albummid || freshSong.album?.mid || "";
-    let songname = normalized.songname;
-    let singer = normalized.singer;
-    let albumname = normalized.albumname;
-    let albummid = freshAlbumMid;
+    const songname = normalized.songname;
+    const singer = normalized.singer;
+    const albumname = normalized.albumname;
+    const albummid = freshAlbumMid;
     let coverLocalPath = record.coverLocalPath;
-    let coverSourceUrl = getCoverSourceUrl({
+    const coverSourceUrl = getCoverSourceUrl({
         albummid,
         album: { mid: albummid },
     });
     let intro = record.intro;
-    let duration = Number(freshSong.interval || record.duration || 0);
+    const duration = Number(freshSong.interval || record.duration || 0);
 
     const metadataChanged =
         songname !== record.songname ||
@@ -1205,8 +1886,14 @@ async function verifyAndRebuildTrackCache(record: CachedTrackRecord): Promise<vo
     }
 
     // 1. Check Lyric cache
-    const lyricPath = getLyricFilePath(record.songmid);
-    if (!fileExists(lyricPath)) {
+    let lyricMissing = false;
+    if (s3Enabled) {
+        lyricMissing = !(await objectStorage.objectExists(getS3LyricKey(record.songmid)));
+    } else {
+        lyricMissing = !fileExists(getLyricFilePath(record.songmid));
+    }
+
+    if (lyricMissing) {
         logInfo(TAG, "Lyric cache missing, rebuilding...", { songmid: record.songmid });
         try {
             const lyricData = await getOrCacheLyric(record.songmid);
@@ -1238,32 +1925,66 @@ async function verifyAndRebuildTrackCache(record: CachedTrackRecord): Promise<vo
     }
 
     // 2. Check Cover cache
-    const expectedCoverLocalPath = albummid ? getAlbumCoverFilePath(albummid) : "";
-    const coverExists = fileExists(coverLocalPath);
-    const coverPathChanged = Boolean(expectedCoverLocalPath && coverLocalPath !== expectedCoverLocalPath);
-    const shouldRebuildCover = Boolean(albummid && (!coverExists || coverPathChanged || record.albummid !== albummid));
-    if (shouldRebuildCover) {
-        logInfo(TAG, "Cover cache stale or missing, rebuilding...", {
-            songmid: record.songmid,
-            previousAlbumMid: record.albummid,
-            nextAlbumMid: albummid,
-        });
-        try {
-            const newCoverPath = await getOrCacheCoverFile(record.songmid, albummid, {
-                force: true,
-                forceDownload: !fileExists(expectedCoverLocalPath),
-            });
-            if (newCoverPath && fileExists(newCoverPath)) {
-                coverLocalPath = newCoverPath;
-                dbUpdated = true;
+    if (s3Enabled) {
+        const cfg = objectStorage.getObjectStorageConfig();
+        const expectedCoverKey = albummid ? getS3AlbumCoverKey(albummid) : "";
+        const expectedCoverUri = expectedCoverKey ? objectStorage.toS3Uri(cfg.bucket, expectedCoverKey) : "";
+        const parsedCurrentCover = objectStorage.parseS3Uri(coverLocalPath);
+        const coverExistsInS3 = parsedCurrentCover
+            ? await objectStorage.objectExists(parsedCurrentCover.key, parsedCurrentCover.bucket)
+            : false;
+        const coverPathChanged = Boolean(expectedCoverUri && coverLocalPath !== expectedCoverUri);
+        const shouldRebuildCover = Boolean(albummid && (!coverExistsInS3 || coverPathChanged || record.albummid !== albummid));
+
+        if (shouldRebuildCover) {
+            try {
+                const newCover = await getOrCacheCoverFile(record.songmid, albummid, {
+                    force: true,
+                    forceDownload: !(await objectStorage.objectExists(expectedCoverKey)),
+                });
+                if (newCover) {
+                    coverLocalPath = newCover;
+                    dbUpdated = true;
+                }
+            } catch (error) {
+                logWarn(TAG, "Failed to rebuild S3 cover cache during library refresh", { songmid: record.songmid, message: (error as Error)?.message });
             }
-        } catch (error) {
-            logWarn(TAG, "Failed to rebuild cover cache during library refresh", { songmid: record.songmid, message: (error as Error)?.message });
+        }
+    } else {
+        const expectedCoverLocalPath = albummid ? getAlbumCoverFilePath(albummid) : "";
+        const coverExists = fileExists(coverLocalPath);
+        const coverPathChanged = Boolean(expectedCoverLocalPath && coverLocalPath !== expectedCoverLocalPath);
+        const shouldRebuildCover = Boolean(albummid && (!coverExists || coverPathChanged || record.albummid !== albummid));
+        if (shouldRebuildCover) {
+            logInfo(TAG, "Cover cache stale or missing, rebuilding...", {
+                songmid: record.songmid,
+                previousAlbumMid: record.albummid,
+                nextAlbumMid: albummid,
+            });
+            try {
+                const newCoverPath = await getOrCacheCoverFile(record.songmid, albummid, {
+                    force: true,
+                    forceDownload: !fileExists(expectedCoverLocalPath),
+                });
+                if (newCoverPath && fileExists(newCoverPath)) {
+                    coverLocalPath = newCoverPath;
+                    dbUpdated = true;
+                }
+            } catch (error) {
+                logWarn(TAG, "Failed to rebuild cover cache during library refresh", { songmid: record.songmid, message: (error as Error)?.message });
+            }
         }
     }
 
     if (dbUpdated) {
         try {
+            const finalIntro = intro || formatSongIntro({
+                ...freshSong,
+                songname,
+                singer,
+                albumname,
+                albummid,
+            });
             db.prepare(
                 `UPDATE cached_tracks 
                  SET songname = ?,
@@ -1280,27 +2001,33 @@ async function verifyAndRebuildTrackCache(record: CachedTrackRecord): Promise<vo
                 singer,
                 albumname,
                 albummid,
-                intro || formatSongIntro({
-                    ...freshSong,
-                    songname,
-                    singer,
-                    albumname,
-                    albummid,
-                }),
+                finalIntro,
                 duration,
                 coverSourceUrl,
                 coverLocalPath,
                 record.songmid,
             );
             logInfo(TAG, "Updated track cache record in DB", { songmid: record.songmid, coverLocalPath, albummid });
+            if (s3Enabled) {
+                const refreshed = getOne("SELECT * FROM cached_tracks WHERE songmid = ?", [record.songmid]);
+                if (refreshed) {
+                    await writeTrackMetaSidecar(refreshed);
+                }
+            }
         } catch (error) {
             logError(TAG, "Failed to update track record in DB during library refresh", error, { songmid: record.songmid });
+        }
+    } else if (s3Enabled) {
+        const metaExists = await objectStorage.objectExists(getS3MetaKey(record.songmid));
+        if (!metaExists) {
+            await writeTrackMetaSidecar(record);
         }
     }
 }
 
 function buildFallbackRecordForAudioFile(songmid: string, audioLocalPath: string, audioSize: number): CachedTrackRecord {
     const now = nowIso();
+    const isS3 = objectStorage.isS3Uri(audioLocalPath);
     return {
         songmid,
         songname: songmid,
@@ -1308,13 +2035,13 @@ function buildFallbackRecordForAudioFile(songmid: string, audioLocalPath: string
         albumname: "Unknown Album",
         albummid: "",
         intro: songmid,
-        audioSourceUrl: `${LOCAL_CACHE_AUDIO_SOURCE_PREFIX}${songmid}`,
+        audioSourceUrl: `${isS3 ? S3_CACHE_AUDIO_SOURCE_PREFIX : LOCAL_CACHE_AUDIO_SOURCE_PREFIX}${songmid}`,
         audioLocalPath,
         audioSize,
         duration: 0,
         coverSourceUrl: "",
         coverLocalPath: "",
-        requestedBy: "LocalCache",
+        requestedBy: isS3 ? "ObjectStorage" : "LocalCache",
         cachedAt: now,
         lastPlayedAt: now,
     };
@@ -1336,14 +2063,23 @@ async function importMissingAudioFilesIntoIndex(existingSongmids: Set<string>): 
             continue;
         }
 
-        const audioLocalPath = path.join(AUDIO_DIR, file);
+        const localPath = path.join(AUDIO_DIR, file);
         let audioSize = 0;
         try {
-            const stat = fs.statSync(audioLocalPath);
+            const stat = fs.statSync(localPath);
             if (!stat.isFile()) continue;
             audioSize = stat.size;
         } catch {
             continue;
+        }
+
+        let audioLocalPath = localPath;
+        if (objectStorage.isObjectStorageEnabled()) {
+            const cfg = objectStorage.getObjectStorageConfig();
+            const audioKey = getS3AudioKey(songmid, ext);
+            audioSize = await objectStorage.putFile(audioKey, localPath, objectStorage.getMimeType(ext));
+            recordStorageObject(audioKey, "audio", audioSize);
+            audioLocalPath = objectStorage.toS3Uri(cfg.bucket, audioKey);
         }
 
         const fallback = buildFallbackRecordForAudioFile(songmid, audioLocalPath, audioSize);
@@ -1356,7 +2092,7 @@ async function importMissingAudioFilesIntoIndex(existingSongmids: Set<string>): 
             : "";
         const lyricSnippet = await resolveLyricSnippet(songmid);
 
-        upsertRecord({
+        const record: CachedTrackRecord = {
             ...fallback,
             songname: normalized.songname,
             singer: normalized.singer,
@@ -1372,49 +2108,200 @@ async function importMissingAudioFilesIntoIndex(existingSongmids: Set<string>): 
             duration: Number(freshSong.interval || 0) || 0,
             coverSourceUrl,
             coverLocalPath,
-        });
+        };
+        upsertRecord(record);
+        if (objectStorage.isObjectStorageEnabled()) {
+            await writeTrackMetaSidecar(record);
+        }
         existingSongmids.add(songmid);
         importedCount += 1;
-        logInfo(TAG, "Imported orphaned local audio file into cache index", { songmid, audioLocalPath });
+        logInfo(TAG, "Imported orphaned audio file into cache index", { songmid, audioLocalPath });
     }
 
     return importedCount;
+}
+
+async function importMissingS3ObjectsIntoIndex(
+    existingSongmids: Set<string>,
+    s3Objects?: objectStorage.S3ListedObject[],
+): Promise<number> {
+    if (!objectStorage.isObjectStorageEnabled()) return 0;
+    const cfg = objectStorage.getObjectStorageConfig();
+    const allObjects = s3Objects ?? await objectStorage.listObjects(objectStorage.buildStorageKey());
+    reconcileStorageObjectsFromS3List(allObjects);
+
+    const objectKeySet = new Set(allObjects.map((item) => item.key));
+    let importedCount = 0;
+
+    for (const item of allObjects) {
+        if (classifyStorageKey(item.key) !== "audio") continue;
+        const filename = path.basename(item.key);
+        const ext = path.extname(filename).toLowerCase();
+        if (!AUDIO_FILE_EXTENSIONS.has(ext)) continue;
+
+        const songmid = path.basename(filename, ext);
+        if (!songmid || existingSongmids.has(songmid)) continue;
+
+        const audioUri = objectStorage.toS3Uri(cfg.bucket, item.key);
+        const metaKey = getS3MetaKey(songmid);
+        let restoredFromSidecar = false;
+
+        if (objectKeySet.has(metaKey)) {
+            try {
+                const buf = await objectStorage.getObjectBuffer(metaKey);
+                if (buf) {
+                    const meta = JSON.parse(buf.toString("utf8")) as Partial<TrackMetaSidecar>;
+                    const coverKey = meta.coverKey && objectKeySet.has(meta.coverKey) ? meta.coverKey : "";
+                    const restored: CachedTrackRecord = {
+                        songmid,
+                        songname: formatTextField(meta.songname, songmid),
+                        singer: formatTextField(meta.singer, "Unknown Artist"),
+                        albumname: formatTextField(meta.albumname, "Unknown Album"),
+                        albummid: String(meta.albummid || ""),
+                        intro: String(meta.intro || ""),
+                        audioSourceUrl: String(meta.audioSourceUrl || `${S3_CACHE_AUDIO_SOURCE_PREFIX}${songmid}`),
+                        audioLocalPath: audioUri,
+                        audioSize: Number(meta.audioSize || item.size || 0),
+                        duration: Number(meta.duration || 0),
+                        coverSourceUrl: String(meta.coverSourceUrl || ""),
+                        coverLocalPath: coverKey ? objectStorage.toS3Uri(cfg.bucket, coverKey) : "",
+                        requestedBy: formatTextField(meta.requestedBy, "ObjectStorage"),
+                        cachedAt: String(meta.cachedAt || item.lastModified?.toISOString() || nowIso()),
+                        lastPlayedAt: String(meta.lastPlayedAt || item.lastModified?.toISOString() || nowIso()),
+                    };
+                    upsertRecord(restored);
+                    existingSongmids.add(songmid);
+                    importedCount += 1;
+                    restoredFromSidecar = true;
+                    logInfo(TAG, "Restored cached track from S3 metadata sidecar", { songmid, audioKey: item.key });
+                }
+            } catch (error) {
+                logWarn(TAG, "Failed to parse S3 track metadata sidecar", {
+                    songmid,
+                    metaKey,
+                    message: (error as Error)?.message,
+                });
+            }
+        }
+
+        if (restoredFromSidecar) continue;
+
+        const fallback = buildFallbackRecordForAudioFile(songmid, audioUri, item.size);
+        const freshSong = await resolveFreshSongMetadata(fallback);
+        const normalized = normalizeTrackTextFields(freshSong, fallback);
+        const albummid = freshSong.albummid || freshSong.album?.mid || "";
+        const coverSourceUrl = getCoverSourceUrl({ albummid, album: { mid: albummid } });
+        const coverLocalPath = albummid
+            ? (await getOrCacheCoverFile(songmid, albummid, { force: true })) || ""
+            : "";
+        const lyricSnippet = await resolveLyricSnippet(songmid);
+
+        const record: CachedTrackRecord = {
+            ...fallback,
+            songname: normalized.songname,
+            singer: normalized.singer,
+            albumname: normalized.albumname,
+            albummid,
+            intro: formatSongIntro({
+                ...freshSong,
+                songname: normalized.songname,
+                singer: normalized.singer,
+                albumname: normalized.albumname,
+                albummid,
+            }, lyricSnippet),
+            duration: Number(freshSong.interval || 0) || 0,
+            coverSourceUrl,
+            coverLocalPath,
+        };
+        upsertRecord(record);
+        await writeTrackMetaSidecar(record);
+        existingSongmids.add(songmid);
+        importedCount += 1;
+        logInfo(TAG, "Imported orphaned S3 audio object into cache index", { songmid, audioKey: item.key });
+    }
+
+    return importedCount;
+}
+
+export async function hydrateIndexFromS3IfEmpty(): Promise<number> {
+    if (!objectStorage.isObjectStorageEnabled()) return 0;
+    const countRow = db.prepare("SELECT COUNT(*) AS count FROM cached_tracks").get() as { count: number } | undefined;
+    if ((countRow?.count || 0) > 0) return 0;
+
+    if (!startupHydratePromise) {
+        startupHydratePromise = (async () => {
+            try {
+                const imported = await importMissingS3ObjectsIntoIndex(new Set());
+                if (imported > 0) {
+                    logInfo(TAG, "Hydrated empty index from S3 object storage", { imported });
+                }
+            } catch (error) {
+                logWarn(TAG, "Failed to hydrate index from S3 on startup", {
+                    message: (error as Error)?.message,
+                });
+            }
+        })();
+    }
+
+    await startupHydratePromise;
+    const afterRow = db.prepare("SELECT COUNT(*) AS count FROM cached_tracks").get() as { count: number } | undefined;
+    return Number(afterRow?.count || 0);
 }
 
 export function enqueueRefreshLibrary(): CacheJobInfo {
     return enqueueJob("refreshLibrary", "all", async () => {
         const records = queryRows("SELECT * FROM cached_tracks");
         logInfo(TAG, "Starting library-wide refresh and rebuilding missing cache files...", { totalTracks: records.length });
-        
+
+        const s3Objects = objectStorage.isObjectStorageEnabled()
+            ? await objectStorage.listObjects(objectStorage.buildStorageKey())
+            : undefined;
+        if (s3Objects) {
+            reconcileStorageObjectsFromS3List(s3Objects);
+        }
+
         for (const record of records) {
             await verifyAndRebuildTrackCache(record);
         }
 
-        const importedCount = await importMissingAudioFilesIntoIndex(new Set(records.map((record) => record.songmid)));
-        
+        const existingSongmids = new Set(records.map((record) => record.songmid));
+        let importedCount = 0;
+        if (objectStorage.isObjectStorageEnabled()) {
+            importedCount += await importMissingS3ObjectsIntoIndex(existingSongmids, s3Objects);
+        }
+        importedCount += await importMissingAudioFilesIntoIndex(existingSongmids);
+
         logInfo(TAG, "Library refresh completed successfully.", { importedCount });
     });
 }
 
 export function getCachedTrackStats(): CachedTrackStats {
-    const playableRows = queryRows("SELECT * FROM cached_tracks")
-        .filter((record) => fileExists(record.audioLocalPath));
+    const playableRows = queryRows("SELECT * FROM cached_tracks").filter(isTrackAudioAvailable);
     const totalTracks = playableRows.length;
     const totalAudioSize = playableRows.reduce((sum, record) => sum + Number(record.audioSize || 0), 0);
     const latestCachedAt = playableRows.reduce((latest, record) => (
         record.cachedAt > latest ? record.cachedAt : latest
     ), "");
 
-    const totalCoverSize = playableRows.reduce((sum, record) => {
-        if (!fileExists(record.coverLocalPath)) return sum;
+    const seenLocalCovers = new Set<string>();
+    const localCoverSize = playableRows.reduce((sum, record) => {
+        if (!fileExists(record.coverLocalPath) || seenLocalCovers.has(record.coverLocalPath)) return sum;
+        seenLocalCovers.add(record.coverLocalPath);
         try {
             return sum + fs.statSync(record.coverLocalPath).size;
         } catch {
             return sum;
         }
     }, 0);
-    const totalLyricSize = getDirectorySize(LYRIC_DIR);
-    const totalPodcastAudioSize = getDirectorySize(PODCAST_AUDIO_DIR);
+
+    const objCfg = objectStorage.getObjectStorageConfig();
+    const s3CoverSize = objCfg.enabled ? getStorageCategorySize("cover") : 0;
+    const s3LyricSize = objCfg.enabled ? getStorageCategorySize("lyric") : 0;
+    const s3PodcastSize = objCfg.enabled ? getStorageCategorySize("podcast-audio") : 0;
+
+    const totalCoverSize = localCoverSize + s3CoverSize;
+    const totalLyricSize = getDirectorySize(LYRIC_DIR) + s3LyricSize;
+    const totalPodcastAudioSize = getDirectorySize(PODCAST_AUDIO_DIR) + s3PodcastSize;
 
     return {
         totalTracks,
@@ -1428,6 +2315,8 @@ export function getCachedTrackStats(): CachedTrackStats {
         cacheWriteUpdatedAt: cacheWriteState.updatedAt,
         cacheLimit: getCacheLimit(),
         totalPodcastAudioSize,
+        storageBackend: objCfg.enabled ? "s3" : "local",
+        ...(objCfg.enabled ? { storageBucket: objCfg.bucket } : {}),
     };
 }
 
@@ -1439,10 +2328,22 @@ export async function getPodcastTracks(limit = 10000): Promise<PodcastTrackRecor
     const result = searchCachedTracksPage("", 1, limit);
     const tracks: PodcastTrackRecord[] = [];
 
-    for (const track of result.list) {
-        let podcastAudio: Awaited<ReturnType<typeof getOrCreatePodcastAudioFile>>;
+    let knownPodcastObjects: Map<string, number> | undefined;
+    if (objectStorage.isObjectStorageEnabled()) {
         try {
-            podcastAudio = await getOrCreatePodcastAudioFile(track.songmid);
+            const listed = await objectStorage.listObjects(objectStorage.buildStorageKey("podcast-audio"));
+            knownPodcastObjects = new Map(listed.map((item) => [item.key, item.size]));
+        } catch (error) {
+            logWarn(TAG, "Failed to pre-list podcast audio objects from S3", {
+                message: (error as Error)?.message,
+            });
+        }
+    }
+
+    for (const track of result.list) {
+        let podcastAudio: Awaited<ReturnType<typeof getOrCreatePodcastAudioResource>>;
+        try {
+            podcastAudio = await getOrCreatePodcastAudioResource(track.songmid, knownPodcastObjects);
         } catch (error) {
             logWarn(TAG, "Skipping track in podcast feed because podcast audio is unavailable", {
                 songmid: track.songmid,
@@ -1484,7 +2385,7 @@ export function searchCachedTracksPage(query = "", page = 1, pageSize = 20): Cac
          ${whereClause}
          ORDER BY last_played_at DESC`,
         filters,
-    ).filter((record) => fileExists(record.audioLocalPath));
+    ).filter(isTrackAudioAvailable);
 
     const list = matchingRecords
         .slice(offset, offset + normalizedPageSize)
@@ -1500,7 +2401,7 @@ export function searchCachedTracksPage(query = "", page = 1, pageSize = 20): Cac
 
 export function getCachedTrack(songmid: string) {
     const record = getOne("SELECT * FROM cached_tracks WHERE songmid = ?", [songmid]);
-    if (!record || !fileExists(record.audioLocalPath)) {
+    if (!record || !isTrackAudioAvailable(record)) {
         return null;
     }
     return toPublicRecord(record);
@@ -1517,25 +2418,91 @@ export function getRandomCachedTrack() {
     }
 
     const record = rowToRecord(row);
-    if (!fileExists(record.audioLocalPath)) {
+    if (!isTrackAudioAvailable(record)) {
         return null;
     }
 
     return toPublicRecord(record);
 }
 
-export function getCachedAudioFile(songmid: string): string | null {
+export function getCachedAudioResource(songmid: string): StoredResource | null {
     const record = getOne("SELECT * FROM cached_tracks WHERE songmid = ?", [songmid]);
-    if (!record || !fileExists(record.audioLocalPath)) {
+    if (!record) return null;
+
+    if (objectStorage.isS3Uri(record.audioLocalPath)) {
+        if (!objectStorage.isObjectStorageEnabled()) return null;
+        const parsed = objectStorage.parseS3Uri(record.audioLocalPath);
+        if (!parsed) return null;
+        return {
+            kind: "s3",
+            bucket: parsed.bucket,
+            key: parsed.key,
+            uri: record.audioLocalPath,
+            mimeType: objectStorage.getMimeType(parsed.key),
+            size: record.audioSize,
+            filename: path.basename(parsed.key),
+        };
+    }
+
+    if (!fileExists(record.audioLocalPath)) {
         return null;
     }
-    return record.audioLocalPath;
+
+    return {
+        kind: "local",
+        filePath: record.audioLocalPath,
+        mimeType: objectStorage.getMimeType(record.audioLocalPath),
+        size: record.audioSize,
+        filename: path.basename(record.audioLocalPath),
+    };
+}
+
+export async function verifyCachedAudioAvailable(songmid: string): Promise<boolean> {
+    const resource = getCachedAudioResource(songmid);
+    if (!resource) return false;
+    if (resource.kind === "local") return fileExists(resource.filePath);
+
+    try {
+        const meta = await objectStorage.headObject(resource.key, resource.bucket);
+        if (meta) return true;
+        logWarn(TAG, "Cached audio record exists in SQLite but object is missing in S3", {
+            songmid,
+            key: resource.key,
+            bucket: resource.bucket,
+        });
+        return false;
+    } catch (error) {
+        logWarn(TAG, "Failed to verify S3 cached audio availability; proceeding with cached reference", {
+            songmid,
+            key: resource.key,
+            message: (error as Error)?.message,
+        });
+        return true;
+    }
+}
+
+export function getCachedAudioFile(songmid: string): string | null {
+    const resource = getCachedAudioResource(songmid);
+    if (!resource) return null;
+    return resource.kind === "local" ? resource.filePath : resource.uri;
 }
 
 export function getCachedCoverFile(songmid: string): string | null {
     const record = getOne("SELECT * FROM cached_tracks WHERE songmid = ?", [songmid]);
-    if (!record || !record.coverLocalPath || !fileExists(record.coverLocalPath)) {
-        return null;
+    if (!record || !record.coverLocalPath) return null;
+
+    if (objectStorage.isS3Uri(record.coverLocalPath)) {
+        return objectStorage.isObjectStorageEnabled() ? record.coverLocalPath : null;
     }
-    return record.coverLocalPath;
+
+    return fileExists(record.coverLocalPath) ? record.coverLocalPath : null;
+}
+
+export function clearInMemoryJobsForTest(): void {
+    cacheJobs.clear();
+    jobKeys.clear();
+    jobQueue.length = 0;
+    workerMap.clear();
+    podcastTranscodeJobs.clear();
+    startupHydratePromise = null;
 }

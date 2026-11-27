@@ -170,6 +170,7 @@ async function main() {
       PORT: String(port),
       NODE_ENV: 'production',
       ECHO_MUSIC_STORAGE_DIR: storageDir,
+      ECHO_MUSIC_STORAGE_DRIVER: 'local',
     },
   });
 
