@@ -1,7 +1,6 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { spawn } from "child_process";
 import { pipeline } from "stream";
 import { promisify } from "util";
 import axios from "axios";
@@ -18,13 +17,10 @@ const CACHE_ROOT = storagePaths.cacheRootDir;
 const AUDIO_DIR = storagePaths.cacheAudioDir;
 const COVER_DIR = storagePaths.cacheCoverDir;
 const LYRIC_DIR = storagePaths.cacheLyricDir;
-const PODCAST_AUDIO_DIR = storagePaths.cachePodcastAudioDir;
 const DB_FILE = storagePaths.cacheDbFile;
 const LOCAL_CACHE_AUDIO_SOURCE_PREFIX = "local-cache://";
 const S3_CACHE_AUDIO_SOURCE_PREFIX = "s3-cache://";
 const AUDIO_FILE_EXTENSIONS = new Set([".mp3", ".m4a", ".aac", ".flac", ".ape", ".wav", ".ogg"]);
-const PODCAST_DIRECT_AUDIO_EXTENSIONS = new Set([".mp3", ".m4a", ".aac"]);
-const PODCAST_TRANSCODE_BITRATE = process.env.ECHO_MUSIC_PODCAST_MP3_BITRATE || "192k";
 
 export type StoredResource =
     | { kind: "local"; filePath: string; mimeType: string; size?: number; filename: string }
@@ -54,7 +50,6 @@ export interface CachedTrackStats {
     totalAudioSize: number;
     totalCoverSize: number;
     totalLyricSize: number;
-    totalPodcastAudioSize: number;
     totalSize: number;
     latestCachedAt: string;
     cacheWritesPaused: boolean;
@@ -72,12 +67,6 @@ export interface CachedTrackQueryResult {
     pageSize: number;
 }
 
-export interface PodcastTrackRecord extends ReturnType<typeof toPublicRecord> {
-    podcastAudioUrl: string;
-    podcastAudioSize: number;
-    podcastAudioMimeType: string;
-}
-
 export interface CacheJobInfo {
     id: string;
     songmid: string;
@@ -93,7 +82,7 @@ type CacheWriteState = {
     updatedAt: string;
 };
 
-type StorageObjectCategory = "audio" | "cover" | "lyric" | "podcast-audio" | "meta";
+type StorageObjectCategory = "audio" | "cover" | "lyric" | "meta";
 
 type TrackMetaSidecar = {
     songmid: string;
@@ -119,7 +108,6 @@ let db: DBType;
 const cacheJobs = new Map<string, CacheJobInfo>();
 const jobKeys = new Map<string, string>();
 const jobQueue: string[] = [];
-const podcastTranscodeJobs = new Map<string, Promise<StoredResource>>();
 const workerMap = new Map<string, () => Promise<void>>();
 let jobRunning = false;
 let startupHydratePromise: Promise<void> | null = null;
@@ -130,7 +118,7 @@ let cacheWriteState: CacheWriteState = {
 };
 
 function ensureCacheDirs(): void {
-    for (const dir of [CACHE_ROOT, AUDIO_DIR, COVER_DIR, LYRIC_DIR, PODCAST_AUDIO_DIR]) {
+    for (const dir of [CACHE_ROOT, AUDIO_DIR, COVER_DIR, LYRIC_DIR]) {
         if (!fs.existsSync(dir)) {
             fs.mkdirSync(dir, { recursive: true });
         }
@@ -183,10 +171,6 @@ function getLyricFilePath(songmid: string): string {
     return path.join(LYRIC_DIR, `${sanitizeFileSegment(songmid)}.json`);
 }
 
-function getPodcastAudioFilePath(songmid: string): string {
-    return path.join(PODCAST_AUDIO_DIR, `${sanitizeFileSegment(songmid)}.mp3`);
-}
-
 function getS3AudioKey(songmid: string, sourceUrlOrExt: string): string {
     const ext = sourceUrlOrExt.startsWith(".")
         ? sourceUrlOrExt.slice(1).toLowerCase()
@@ -204,10 +188,6 @@ function getS3AlbumCoverKey(albummid: string): string {
 
 function getS3LyricKey(songmid: string): string {
     return objectStorage.buildStorageKey("lyric", `${sanitizeFileSegment(songmid)}.json`);
-}
-
-function getS3PodcastAudioKey(songmid: string): string {
-    return objectStorage.buildStorageKey("podcast-audio", `${sanitizeFileSegment(songmid)}.mp3`);
 }
 
 function getS3MetaKey(songmid: string): string {
@@ -572,7 +552,6 @@ function classifyStorageKey(objectKey: string): StorageObjectCategory | null {
     if (relative.startsWith("audio/")) return "audio";
     if (relative.startsWith("cover/")) return "cover";
     if (relative.startsWith("lyric/")) return "lyric";
-    if (relative.startsWith("podcast-audio/")) return "podcast-audio";
     if (relative.startsWith("meta/")) return "meta";
     return null;
 }
@@ -686,262 +665,6 @@ async function downloadBuffer(sourceUrl: string): Promise<Buffer> {
         maxRedirects: config.api.maxRedirects,
     });
     return Buffer.from(response.data);
-}
-
-async function runFfmpegTranscode(inputPath: string, outputPath: string): Promise<void> {
-    const tmpPath = `${outputPath}.tmp`;
-    await safeUnlink(tmpPath);
-
-    await new Promise<void>((resolve, reject) => {
-        const ffmpeg = spawn("ffmpeg", [
-            "-y",
-            "-i", inputPath,
-            "-vn",
-            "-codec:a", "libmp3lame",
-            "-b:a", PODCAST_TRANSCODE_BITRATE,
-            "-ar", "44100",
-            "-f", "mp3",
-            tmpPath,
-        ], {
-            stdio: ["ignore", "ignore", "pipe"],
-        });
-
-        let stderr = "";
-        ffmpeg.stderr.on("data", (chunk) => {
-            stderr += String(chunk);
-            if (stderr.length > 4000) {
-                stderr = stderr.slice(-4000);
-            }
-        });
-        ffmpeg.on("error", (error) => {
-            reject(error);
-        });
-        ffmpeg.on("close", (code) => {
-            if (code === 0) {
-                resolve();
-                return;
-            }
-            reject(new Error(`ffmpeg exited with code ${code}: ${stderr.trim()}`));
-        });
-    });
-
-    fs.renameSync(tmpPath, outputPath);
-}
-
-function getPodcastMimeType(filePath: string): string {
-    const ext = path.extname(filePath).toLowerCase();
-    if (ext === ".m4a") return "audio/mp4";
-    if (ext === ".aac") return "audio/aac";
-    return "audio/mpeg";
-}
-
-function canUseAudioDirectlyForPodcast(filePath: string): boolean {
-    return PODCAST_DIRECT_AUDIO_EXTENSIONS.has(path.extname(filePath).toLowerCase());
-}
-
-export async function getOrCreatePodcastAudioResource(
-    songmid: string,
-    knownPodcastObjects?: Map<string, number>,
-): Promise<{
-    resource: StoredResource;
-    size: number;
-    mimeType: string;
-} | null> {
-    const record = getOne("SELECT * FROM cached_tracks WHERE songmid = ?", [songmid]);
-    const audioResource = getCachedAudioResource(songmid);
-    if (!record || !audioResource) {
-        return null;
-    }
-
-    if (canUseAudioDirectlyForPodcast(audioResource.filename)) {
-        const size = audioResource.kind === "local"
-            ? fs.statSync(audioResource.filePath).size
-            : (audioResource.size || record.audioSize);
-        return {
-            resource: audioResource,
-            size,
-            mimeType: getPodcastMimeType(audioResource.filename),
-        };
-    }
-
-    if (objectStorage.isObjectStorageEnabled()) {
-        const cfg = objectStorage.getObjectStorageConfig();
-        const podcastKey = getS3PodcastAudioKey(songmid);
-        const podcastUri = objectStorage.toS3Uri(cfg.bucket, podcastKey);
-        const knownSize = knownPodcastObjects?.get(podcastKey);
-        if (knownSize !== undefined) {
-            return {
-                resource: {
-                    kind: "s3",
-                    bucket: cfg.bucket,
-                    key: podcastKey,
-                    uri: podcastUri,
-                    mimeType: "audio/mpeg",
-                    size: knownSize,
-                    filename: path.basename(podcastKey),
-                },
-                size: knownSize,
-                mimeType: "audio/mpeg",
-            };
-        }
-
-        const existingHead = await objectStorage.headObject(podcastKey);
-        if (existingHead) {
-            recordStorageObject(podcastKey, "podcast-audio", existingHead.contentLength);
-            return {
-                resource: {
-                    kind: "s3",
-                    bucket: cfg.bucket,
-                    key: podcastKey,
-                    uri: podcastUri,
-                    mimeType: "audio/mpeg",
-                    size: existingHead.contentLength,
-                    filename: path.basename(podcastKey),
-                },
-                size: existingHead.contentLength,
-                mimeType: "audio/mpeg",
-            };
-        }
-
-        const existingJob = podcastTranscodeJobs.get(songmid);
-        const transcodeJob = existingJob || (async (): Promise<StoredResource> => {
-            const tempInput = audioResource.kind === "s3"
-                ? createTempFilePath(`podcast-in-${songmid}`, path.extname(audioResource.filename) || ".audio")
-                : "";
-            const tempOutput = createTempFilePath(`podcast-out-${songmid}`, ".mp3");
-
-            try {
-                const inputPath = audioResource.kind === "s3"
-                    ? (await objectStorage.downloadObjectToFile(audioResource.key, tempInput, audioResource.bucket), tempInput)
-                    : audioResource.filePath;
-
-                await runFfmpegTranscode(inputPath, tempOutput);
-                const uploadedSize = await objectStorage.putFile(podcastKey, tempOutput, "audio/mpeg");
-                recordStorageObject(podcastKey, "podcast-audio", uploadedSize);
-                logInfo(TAG, "Uploaded podcast MP3 audio to S3", {
-                    songmid,
-                    podcastKey,
-                    uploadedSize,
-                    bitrate: PODCAST_TRANSCODE_BITRATE,
-                });
-                return {
-                    kind: "s3",
-                    bucket: cfg.bucket,
-                    key: podcastKey,
-                    uri: podcastUri,
-                    mimeType: "audio/mpeg",
-                    size: uploadedSize,
-                    filename: path.basename(podcastKey),
-                };
-            } catch (error) {
-                logError(TAG, "Failed to create podcast MP3 audio for S3", error, {
-                    songmid,
-                    podcastKey,
-                });
-                throw error;
-            } finally {
-                if (tempInput) await safeUnlink(tempInput);
-                await safeUnlink(`${tempOutput}.tmp`);
-                await safeUnlink(tempOutput);
-            }
-        })();
-
-        if (!existingJob) {
-            podcastTranscodeJobs.set(songmid, transcodeJob);
-        }
-
-        try {
-            const resource = await transcodeJob;
-            return {
-                resource,
-                size: Number(resource.size || 0),
-                mimeType: "audio/mpeg",
-            };
-        } finally {
-            if (!existingJob) {
-                podcastTranscodeJobs.delete(songmid);
-            }
-        }
-    }
-
-    ensureCacheDirs();
-    const outputPath = getPodcastAudioFilePath(songmid);
-    if (fileExists(outputPath)) {
-        const size = fs.statSync(outputPath).size;
-        return {
-            resource: {
-                kind: "local",
-                filePath: outputPath,
-                mimeType: "audio/mpeg",
-                size,
-                filename: path.basename(outputPath),
-            },
-            size,
-            mimeType: "audio/mpeg",
-        };
-    }
-
-    const existingJob = podcastTranscodeJobs.get(songmid);
-    const transcodeJob = existingJob || (async (): Promise<StoredResource> => {
-        try {
-            const inputPath = audioResource.kind === "local" ? audioResource.filePath : "";
-            await runFfmpegTranscode(inputPath, outputPath);
-            const size = fs.statSync(outputPath).size;
-            logInfo(TAG, "Created podcast MP3 audio", {
-                songmid,
-                sourcePath: inputPath,
-                outputPath,
-                bitrate: PODCAST_TRANSCODE_BITRATE,
-            });
-            return {
-                kind: "local",
-                filePath: outputPath,
-                mimeType: "audio/mpeg",
-                size,
-                filename: path.basename(outputPath),
-            };
-        } catch (error) {
-            await safeUnlink(`${outputPath}.tmp`);
-            await safeUnlink(outputPath);
-            logError(TAG, "Failed to create podcast MP3 audio", error, {
-                songmid,
-                outputPath,
-            });
-            throw error;
-        }
-    })();
-
-    if (!existingJob) {
-        podcastTranscodeJobs.set(songmid, transcodeJob);
-    }
-
-    try {
-        const resource = await transcodeJob;
-        const size = resource.kind === "local" ? fs.statSync(resource.filePath).size : Number(resource.size || 0);
-        return {
-            resource,
-            size,
-            mimeType: "audio/mpeg",
-        };
-    } finally {
-        if (!existingJob) {
-            podcastTranscodeJobs.delete(songmid);
-        }
-    }
-}
-
-export async function getOrCreatePodcastAudioFile(songmid: string): Promise<{
-    filePath: string;
-    size: number;
-    mimeType: string;
-} | null> {
-    const result = await getOrCreatePodcastAudioResource(songmid);
-    if (!result) return null;
-    return {
-        filePath: result.resource.kind === "local" ? result.resource.filePath : result.resource.uri,
-        size: result.size,
-        mimeType: result.mimeType,
-    };
 }
 
 function getDirectorySize(dir: string): number {
@@ -1471,7 +1194,7 @@ async function runNextJob(): Promise<void> {
         logError(TAG, "Cache job failed", error, { jobId, songmid: job.songmid, type: job.type });
         updateJob(jobId, {
             status: "failed",
-            error: (error as Error)?.message || "Cache job failed",
+            error: objectStorage.toFriendlyS3ErrorMessage(error, "缓存任务执行失败"),
         });
     } finally {
         jobRunning = false;
@@ -1682,15 +1405,11 @@ export function enqueueRecacheTrack(songmid: string): CacheJobInfo | null {
             await deleteResourceReference(record.coverLocalPath);
         }
         await safeUnlink(getLyricFilePath(songmid));
-        await safeUnlink(getPodcastAudioFilePath(songmid));
 
         if (objectStorage.isObjectStorageEnabled()) {
             const lyricKey = getS3LyricKey(songmid);
-            const podcastKey = getS3PodcastAudioKey(songmid);
             await objectStorage.deleteObject(lyricKey);
-            await objectStorage.deleteObject(podcastKey);
             removeStorageObject(lyricKey);
-            removeStorageObject(podcastKey);
         }
 
         if (isSelfCachedSource) {
@@ -1735,17 +1454,13 @@ async function deleteTracks(songmids: string[]): Promise<number> {
             await deleteResourceReference(record.coverLocalPath);
         }
         await safeUnlink(getLyricFilePath(songmid));
-        await safeUnlink(getPodcastAudioFilePath(songmid));
 
         if (objectStorage.isObjectStorageEnabled()) {
             const lyricKey = getS3LyricKey(songmid);
-            const podcastKey = getS3PodcastAudioKey(songmid);
             const metaKey = getS3MetaKey(songmid);
             await objectStorage.deleteObject(lyricKey);
-            await objectStorage.deleteObject(podcastKey);
             await objectStorage.deleteObject(metaKey);
             removeStorageObject(lyricKey);
-            removeStorageObject(podcastKey);
             removeStorageObject(metaKey);
         }
 
@@ -2297,24 +2012,21 @@ export function getCachedTrackStats(): CachedTrackStats {
     const objCfg = objectStorage.getObjectStorageConfig();
     const s3CoverSize = objCfg.enabled ? getStorageCategorySize("cover") : 0;
     const s3LyricSize = objCfg.enabled ? getStorageCategorySize("lyric") : 0;
-    const s3PodcastSize = objCfg.enabled ? getStorageCategorySize("podcast-audio") : 0;
 
     const totalCoverSize = localCoverSize + s3CoverSize;
     const totalLyricSize = getDirectorySize(LYRIC_DIR) + s3LyricSize;
-    const totalPodcastAudioSize = getDirectorySize(PODCAST_AUDIO_DIR) + s3PodcastSize;
 
     return {
         totalTracks,
         totalAudioSize,
         totalCoverSize,
         totalLyricSize,
-        totalSize: totalAudioSize + totalCoverSize + totalLyricSize + totalPodcastAudioSize,
+        totalSize: totalAudioSize + totalCoverSize + totalLyricSize,
         latestCachedAt,
         cacheWritesPaused: cacheWriteState.writesPaused,
         cacheWriteError: cacheWriteState.error,
         cacheWriteUpdatedAt: cacheWriteState.updatedAt,
         cacheLimit: getCacheLimit(),
-        totalPodcastAudioSize,
         storageBackend: objCfg.enabled ? "s3" : "local",
         ...(objCfg.enabled ? { storageBucket: objCfg.bucket } : {}),
     };
@@ -2322,47 +2034,6 @@ export function getCachedTrackStats(): CachedTrackStats {
 
 export function searchCachedTracks(query = "") {
     return searchCachedTracksPage(query, 1, 100);
-}
-
-export async function getPodcastTracks(limit = 10000): Promise<PodcastTrackRecord[]> {
-    const result = searchCachedTracksPage("", 1, limit);
-    const tracks: PodcastTrackRecord[] = [];
-
-    let knownPodcastObjects: Map<string, number> | undefined;
-    if (objectStorage.isObjectStorageEnabled()) {
-        try {
-            const listed = await objectStorage.listObjects(objectStorage.buildStorageKey("podcast-audio"));
-            knownPodcastObjects = new Map(listed.map((item) => [item.key, item.size]));
-        } catch (error) {
-            logWarn(TAG, "Failed to pre-list podcast audio objects from S3", {
-                message: (error as Error)?.message,
-            });
-        }
-    }
-
-    for (const track of result.list) {
-        let podcastAudio: Awaited<ReturnType<typeof getOrCreatePodcastAudioResource>>;
-        try {
-            podcastAudio = await getOrCreatePodcastAudioResource(track.songmid, knownPodcastObjects);
-        } catch (error) {
-            logWarn(TAG, "Skipping track in podcast feed because podcast audio is unavailable", {
-                songmid: track.songmid,
-                message: (error as Error)?.message,
-            });
-            continue;
-        }
-        if (!podcastAudio) {
-            continue;
-        }
-        tracks.push({
-            ...track,
-            podcastAudioUrl: `/api/offline-library/podcast-audio/${encodeURIComponent(track.songmid)}`,
-            podcastAudioSize: podcastAudio.size,
-            podcastAudioMimeType: podcastAudio.mimeType,
-        });
-    }
-
-    return tracks;
 }
 
 export function searchCachedTracksPage(query = "", page = 1, pageSize = 20): CachedTrackQueryResult {
@@ -2503,6 +2174,5 @@ export function clearInMemoryJobsForTest(): void {
     jobKeys.clear();
     jobQueue.length = 0;
     workerMap.clear();
-    podcastTranscodeJobs.clear();
     startupHydratePromise = null;
 }

@@ -515,4 +515,44 @@ describe("S3 object storage integration", () => {
         assert.equal(present.contentLength, 3);
         assert.equal(present.contentType, "audio/mpeg");
     });
+
+    it("normalizes non-XML S3 gateway errors (e.g. HTTP 523) into friendly ObjectStorageError", async () => {
+        const xmlErrorClient = {
+            async send() {
+                const err: any = new Error(
+                    "@aws-sdk XML parse error: unexpected content.\n  Deserialization error: to see the raw response, inspect the hidden field {error}.$response on this object.",
+                );
+                err.$response = { statusCode: 523 };
+                throw err;
+            },
+        };
+        objectStorage.setObjectStorageTestOverrides({
+            config: {
+                driver: "s3",
+                enabled: true,
+                endpoint: "https://u3-asia.altare.global",
+                region: "asia",
+                accessKeyId: "test-key",
+                secretAccessKey: "test-secret",
+                bucket,
+                prefix: "music-cache",
+                forcePathStyle: true,
+                serveMode: "proxy",
+                presignExpiresSeconds: 600,
+                publicBaseUrl: "",
+            },
+            client: xmlErrorClient,
+        });
+
+        await assert.rejects(
+            () => objectStorage.listObjects("music-cache"),
+            (err: any) => {
+                assert.equal(err instanceof objectStorage.ObjectStorageError, true);
+                assert.equal(err.statusCode, 523);
+                assert.match(err.message, /对象存储服务暂时不可用（HTTP 523）/);
+                assert.doesNotMatch(err.message, /@aws-sdk|Deserialization error/);
+                return true;
+            },
+        );
+    });
 });

@@ -1,8 +1,11 @@
+import fs from "fs";
 import path from "path";
-import dotenv from "dotenv";
 
 // Load .env without overriding explicitly provided environment variables (e.g. tests or container env).
-dotenv.config({ quiet: true });
+const envPath = path.join(process.cwd(), ".env");
+if (fs.existsSync(envPath)) {
+    process.loadEnvFile?.(envPath);
+}
 
 export type StorageDriver = "local" | "s3";
 export type S3ServeMode = "proxy" | "redirect";
@@ -52,7 +55,6 @@ export function resolveStoragePaths(baseDir?: string) {
         cacheAudioDir: path.join(cacheRootDir, "audio"),
         cacheCoverDir: path.join(cacheRootDir, "cover"),
         cacheLyricDir: path.join(cacheRootDir, "lyric"),
-        cachePodcastAudioDir: path.join(cacheRootDir, "podcast-audio"),
         cacheDbFile: path.join(cacheRootDir, "index.sqlite"),
     };
 }

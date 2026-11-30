@@ -7,19 +7,13 @@ const TAG = "PlaybackService";
 const SESSION_IDLE_TTL_MS = 12 * 60 * 60 * 1000;
 const SESSION_PRUNE_INTERVAL_MS = 10 * 60 * 1000;
 const PRESENCE_TTL_MS = 30 * 1000;
+const SAFE_ROOM_ID_RE = /^[a-zA-Z0-9._-]{1,64}$/;
 
 interface PlaybackSession {
     currentSong: RoomPlaybackSong | null;
     currentRequestSeq: number;
     lastAccessedAt: number;
 }
-
-const DEFAULT_CLIENT_ID = "default";
-const sessions = new Map<string, PlaybackSession>();
-let lastSessionPruneAt = 0;
-let publicCurrentSong: RoomPlaybackSong | null = null;
-let publicCurrentOwnerClientId = "";
-let publicCurrentSeq = 0;
 
 type RoomEventListener = () => void;
 type ClientPresence = {
@@ -28,12 +22,35 @@ type ClientPresence = {
     previewOnly: boolean;
 };
 
-const roomEventListeners = new Set<RoomEventListener>();
-const clientPresence = new Map<string, ClientPresence>();
+export interface PresenceStats {
+    online: number;
+    listening: number;
+    previewing: number;
+}
+
+interface PlaybackRoom {
+    roomId: string;
+    currentSong: RoomPlaybackSong | null;
+    ownerClientId: string;
+    seq: number;
+    listeners: Set<RoomEventListener>;
+    presence: Map<string, ClientPresence>;
+    lastAccessedAt: number;
+}
+
+const DEFAULT_CLIENT_ID = "default";
+const sessions = new Map<string, PlaybackSession>();
+const rooms = new Map<string, PlaybackRoom>();
+let lastSessionPruneAt = 0;
 
 export type ResolvePlaybackResult =
     | { ok: true; playUrl: string }
     | { ok: false; reason: "superseded" | "failed"; message?: string };
+
+export function normalizeRoomId(raw?: unknown): string {
+    const value = typeof raw === "string" ? raw.trim() : "";
+    return SAFE_ROOM_ID_RE.test(value) ? value : "";
+}
 
 function getSession(clientId = DEFAULT_CLIENT_ID): PlaybackSession {
     const key = clientId || DEFAULT_CLIENT_ID;
@@ -60,52 +77,69 @@ function pruneExpiredSessions(activeKey: string): void {
             sessions.delete(key);
         }
     }
+    for (const [roomId, room] of rooms) {
+        if (
+            room.listeners.size === 0 &&
+            room.presence.size === 0 &&
+            now - room.lastAccessedAt > SESSION_IDLE_TTL_MS
+        ) {
+            rooms.delete(roomId);
+        }
+    }
+}
+
+function getRoom(roomId: string, createIfMissing = false): PlaybackRoom | null {
+    const normalized = normalizeRoomId(roomId);
+    if (!normalized) return null;
+    let room = rooms.get(normalized);
+    if (!room && createIfMissing) {
+        room = {
+            roomId: normalized,
+            currentSong: null,
+            ownerClientId: "",
+            seq: 0,
+            listeners: new Set(),
+            presence: new Map(),
+            lastAccessedAt: Date.now(),
+        };
+        rooms.set(normalized, room);
+    }
+    if (room) {
+        room.lastAccessedAt = Date.now();
+    }
+    return room ?? null;
 }
 
 export function getCurrentSong(clientId = DEFAULT_CLIENT_ID): RoomPlaybackSong | null {
     return getSession(clientId).currentSong;
 }
 
-function emitRoomEvent(): void {
-    for (const listener of roomEventListeners) {
+function emitRoomEvent(roomId: string): void {
+    const room = getRoom(roomId);
+    if (!room) return;
+    for (const listener of room.listeners) {
         try {
             listener();
         } catch (error) {
-            logWarn(TAG, "Room event listener failed", { message: (error as Error)?.message });
+            logWarn(TAG, "Room event listener failed", { roomId, message: (error as Error)?.message });
         }
     }
 }
 
-export function subscribeRoomEvents(listener: RoomEventListener): () => void {
-    roomEventListeners.add(listener);
-    return () => roomEventListeners.delete(listener);
-}
-
-function prunePresence(): void {
-    const now = Date.now();
-    for (const [clientId, presence] of clientPresence) {
-        if (now - presence.lastSeenAt > PRESENCE_TTL_MS) {
-            clientPresence.delete(clientId);
-        }
+export function subscribeRoomEvents(roomId: string, listener: RoomEventListener): () => void {
+    const room = getRoom(roomId, true);
+    if (!room) {
+        return () => {};
     }
+    room.listeners.add(listener);
+    return () => {
+        room.listeners.delete(listener);
+        room.lastAccessedAt = Date.now();
+    };
 }
 
-export function updateClientPresence(
-    clientId = DEFAULT_CLIENT_ID,
-    state: { listening?: boolean; previewOnly?: boolean } = {},
-): void {
-    prunePresence();
-    clientPresence.set(clientId || DEFAULT_CLIENT_ID, {
-        lastSeenAt: Date.now(),
-        listening: Boolean(state.listening),
-        previewOnly: Boolean(state.previewOnly),
-    });
-    emitRoomEvent();
-}
-
-export function getPresenceStats() {
-    prunePresence();
-    const values = Array.from(clientPresence.values());
+function computePresenceStats(room: PlaybackRoom): PresenceStats {
+    const values = Array.from(room.presence.values());
     return {
         online: values.length,
         listening: values.filter((item) => item.listening).length,
@@ -113,35 +147,96 @@ export function getPresenceStats() {
     };
 }
 
-export function getPublicCurrentSong(): RoomPlaybackSong | null {
-    return publicCurrentSong;
-}
-
-function publishPublicCurrentSong(clientId: string, song: RoomPlaybackSong): void {
-    publicCurrentSeq += 1;
+function prunePresence(room: PlaybackRoom): boolean {
     const now = Date.now();
-    song.roomSeq = publicCurrentSeq;
-    song.roomStartedAt = now;
-    publicCurrentSong = { ...song };
-    publicCurrentOwnerClientId = clientId || DEFAULT_CLIENT_ID;
-    emitRoomEvent();
+    let changed = false;
+    for (const [clientId, presence] of room.presence) {
+        if (now - presence.lastSeenAt > PRESENCE_TTL_MS) {
+            room.presence.delete(clientId);
+            changed = true;
+        }
+    }
+    return changed;
 }
 
-export function clearCurrentSong(clientId = DEFAULT_CLIENT_ID): void {
+export function updateClientPresence(
+    clientId = DEFAULT_CLIENT_ID,
+    state: { listening?: boolean; previewOnly?: boolean } = {},
+    roomId = "",
+): PresenceStats {
+    const room = getRoom(roomId, true);
+    if (!room) {
+        return { online: 0, listening: 0, previewing: 0 };
+    }
+    const before = computePresenceStats(room);
+    prunePresence(room);
+    room.presence.set(clientId || DEFAULT_CLIENT_ID, {
+        lastSeenAt: Date.now(),
+        listening: Boolean(state.listening),
+        previewOnly: Boolean(state.previewOnly),
+    });
+    const after = computePresenceStats(room);
+    if (
+        before.online !== after.online ||
+        before.listening !== after.listening ||
+        before.previewing !== after.previewing
+    ) {
+        emitRoomEvent(room.roomId);
+    }
+    return after;
+}
+
+export function getPresenceStats(roomId = ""): PresenceStats {
+    const room = getRoom(roomId);
+    if (!room) {
+        return { online: 0, listening: 0, previewing: 0 };
+    }
+    const expiredAny = prunePresence(room);
+    const stats = computePresenceStats(room);
+    if (expiredAny) {
+        emitRoomEvent(room.roomId);
+    }
+    return stats;
+}
+
+export function getRoomCurrentSong(roomId = ""): RoomPlaybackSong | null {
+    return getRoom(roomId)?.currentSong ?? null;
+}
+
+function publishRoomCurrentSong(roomId: string, clientId: string, song: RoomPlaybackSong): void {
+    const room = getRoom(roomId, true);
+    if (!room) return;
+    room.seq += 1;
+    const now = Date.now();
+    song.roomSeq = room.seq;
+    song.roomStartedAt = now;
+    room.currentSong = { ...song };
+    room.ownerClientId = clientId || DEFAULT_CLIENT_ID;
+    emitRoomEvent(room.roomId);
+}
+
+export function clearCurrentSong(clientId = DEFAULT_CLIENT_ID, roomId = ""): void {
     const session = getSession(clientId);
     session.currentRequestSeq += 1;
-    if (publicCurrentOwnerClientId === (clientId || DEFAULT_CLIENT_ID)) {
-        publicCurrentSong = null;
-        publicCurrentOwnerClientId = "";
-        publicCurrentSeq += 1;
-        emitRoomEvent();
+    const room = getRoom(roomId);
+    if (room && room.ownerClientId === (clientId || DEFAULT_CLIENT_ID)) {
+        room.currentSong = null;
+        room.ownerClientId = "";
+        room.seq += 1;
+        emitRoomEvent(room.roomId);
     }
     session.currentSong = null;
 }
 
-export function isCurrentSong(clientId: string, songmid: string): boolean {
+export function isCurrentSong(clientId: string, songmid: string, roomId = ""): boolean {
     const session = getSession(clientId);
-    return !!songmid && session.currentSong?.songmid === songmid && !!session.currentSong.playUrl;
+    if (!songmid || session.currentSong?.songmid !== songmid || !session.currentSong.playUrl) {
+        return false;
+    }
+    const normalizedRoom = normalizeRoomId(roomId);
+    if (!normalizedRoom) return true;
+    const roomSong = getRoomCurrentSong(normalizedRoom);
+    return roomSong?.songmid === songmid && roomSong?.playUrl === session.currentSong.playUrl;
 }
 
 export function normalizeIncomingSong(song: any, requestedBy = "User"): Song {
@@ -172,16 +267,19 @@ function formatSinger(singer: unknown): string {
 
 /**
  * 解析 QQ Music CDN URL 或本地缓存 URL，并返回浏览器可直接加载的音频地址。
+ * 若传入 roomId，则同步发布到对应“一起听”房间；未传入时仅更新当前客户端独立会话。
  */
 export async function resolveDirectPlayback(
     clientId: string,
     song: any,
     cookie?: string | null,
+    roomId = "",
 ): Promise<ResolvePlaybackResult> {
     const session = getSession(clientId);
     const requestSeq = ++session.currentRequestSeq;
     const normalized = normalizeIncomingSong(song);
     session.currentSong = { ...normalized };
+    const normalizedRoomId = normalizeRoomId(roomId);
 
     const songmid = normalized.songmid;
     if (!songmid) return { ok: false, reason: "failed" };
@@ -196,10 +294,13 @@ export async function resolveDirectPlayback(
             session.currentSong.sourceUrl = `/api/offline-library/audio/${songmid}`;
             session.currentSong.playQuality = "local-cache";
             session.currentSong.playUrl = session.currentSong.sourceUrl;
-            publishPublicCurrentSong(clientId, session.currentSong);
+            if (normalizedRoomId) {
+                publishRoomCurrentSong(normalizedRoomId, clientId, session.currentSong);
+            }
 
             logInfo(TAG, "Using cached audio for playback", {
                 clientId,
+                roomId: normalizedRoomId || undefined,
                 songmid,
                 playUrl: session.currentSong.playUrl,
             });
@@ -229,10 +330,13 @@ export async function resolveDirectPlayback(
         session.currentSong.sourceUrl = playableUrl;
         session.currentSong.playQuality = quality ?? undefined;
         session.currentSong.playUrl = playableUrl;
-        publishPublicCurrentSong(clientId, session.currentSong);
+        if (normalizedRoomId) {
+            publishRoomCurrentSong(normalizedRoomId, clientId, session.currentSong);
+        }
 
         logInfo(TAG, "Resolved direct playback URL", {
             clientId,
+            roomId: normalizedRoomId || undefined,
             songmid,
             quality: quality ?? null,
         });

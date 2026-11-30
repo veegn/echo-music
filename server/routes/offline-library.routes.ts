@@ -2,8 +2,7 @@ import path from "path";
 import { Router, RequestHandler, Request, Response, NextFunction } from "express";
 import * as musicCacheService from "../services/music-cache.service.js";
 import * as objectStorage from "../services/object-storage.service.js";
-import { generateFeed } from "../services/podcast-feed.service.js";
-import { logError } from "../logger.js";
+import { logError, logWarn } from "../logger.js";
 
 const TAG = "OfflineLibraryRoutes";
 
@@ -168,7 +167,11 @@ function asyncHandler(fn: RequestHandler): RequestHandler {
         Promise.resolve(fn(req, res, next)).catch(err => {
             logError(TAG, "API Error", err);
             if (!res.headersSent) {
-                res.status(500).json({ error: err.message || "Internal server error" });
+                if (err instanceof objectStorage.ObjectStorageError) {
+                    res.status(502).json({ error: err.message });
+                    return;
+                }
+                res.status(500).json({ error: "服务器内部错误，请稍后重试" });
             }
         });
     };
@@ -212,52 +215,49 @@ export default function createOfflineLibraryRouter(): Router {
         await serveStoredResource(req, res, resource, true, "public, max-age=31536000, immutable");
     }));
 
-    router.get("/podcast-audio/:songmid", asyncHandler(async (req, res) => {
-        const audio = await musicCacheService.getOrCreatePodcastAudioResource(String(req.params.songmid));
-        if (!audio) return res.status(404).json({ error: "Podcast audio not found" });
-        await serveStoredResource(
-            req,
-            res,
-            audio.resource,
-            true,
-            "public, max-age=31536000, immutable",
-            audio.mimeType,
-        );
-    }));
-
     router.get("/cover/:songmid", asyncHandler(async (req, res) => {
         const songmid = String(req.params.songmid);
         const albummid = String(req.query.albummid || "");
-        const resource = await musicCacheService.getOrCacheCoverResource(songmid, albummid);
-        if (!resource) return sendFallbackCover(res);
+        try {
+            const resource = await musicCacheService.getOrCacheCoverResource(songmid, albummid);
+            if (!resource) return sendFallbackCover(res);
 
-        const served = await serveStoredResource(
-            req,
-            res,
-            resource,
-            true,
-            "public, max-age=300, must-revalidate",
-            undefined,
-            { returnFalseOnMissingS3: true },
-        );
-        if (served) return;
+            const served = await serveStoredResource(
+                req,
+                res,
+                resource,
+                true,
+                "public, max-age=300, must-revalidate",
+                undefined,
+                { returnFalseOnMissingS3: true },
+            );
+            if (served) return;
 
-        const rebuilt = await musicCacheService.getOrCacheCoverResource(songmid, albummid, {
-            force: true,
-            forceDownload: true,
-        });
-        if (!rebuilt) return sendFallbackCover(res);
+            const rebuilt = await musicCacheService.getOrCacheCoverResource(songmid, albummid, {
+                force: true,
+                forceDownload: true,
+            });
+            if (!rebuilt) return sendFallbackCover(res);
 
-        const servedRebuilt = await serveStoredResource(
-            req,
-            res,
-            rebuilt,
-            true,
-            "public, max-age=300, must-revalidate",
-            undefined,
-            { returnFalseOnMissingS3: true },
-        );
-        if (!servedRebuilt) return sendFallbackCover(res);
+            const servedRebuilt = await serveStoredResource(
+                req,
+                res,
+                rebuilt,
+                true,
+                "public, max-age=300, must-revalidate",
+                undefined,
+                { returnFalseOnMissingS3: true },
+            );
+            if (!servedRebuilt) return sendFallbackCover(res);
+        } catch (err) {
+            logWarn(TAG, "Failed to serve cover, falling back to default cover", {
+                songmid,
+                message: (err as Error)?.message,
+            });
+            if (!res.headersSent) {
+                return sendFallbackCover(res);
+            }
+        }
     }));
 
     router.get("/lyrics/:songmid", asyncHandler(async (req, res) => {
@@ -301,25 +301,6 @@ export default function createOfflineLibraryRouter(): Router {
         const maxCacheSize = Number(req.body?.maxCacheSize ?? 0);
         musicCacheService.setCacheLimit(maxCacheSize);
         return res.json({ success: true, maxCacheSize });
-    }));
-
-    // ── Apple Podcasts RSS Feed ──────────────────────────────────────────
-    router.get("/podcast.xml", asyncHandler(async (req: Request, res: Response) => {
-        const tracks = await musicCacheService.getPodcastTracks(10000);
-        const baseUrl = `${req.protocol}://${req.get("host")}`;
-
-        const xml = generateFeed(tracks as any, {
-            title: "Echo Music Offline Library",
-            description: "由 QQ Music 缓存歌曲自动生成的 Podcast 订阅源。",
-            author: "Echo Music",
-            link: baseUrl,
-            language: "zh-cn",
-            baseUrl,
-        });
-
-        res.setHeader("Content-Type", "application/rss+xml; charset=utf-8");
-        res.setHeader("Cache-Control", "public, max-age=300");
-        res.send(xml);
     }));
 
     return router;

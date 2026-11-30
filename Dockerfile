@@ -1,9 +1,8 @@
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 
 WORKDIR /app
 
 COPY package*.json ./
-COPY packages/qq-music-api/package.json ./packages/qq-music-api/package.json
 
 RUN npm ci
 
@@ -11,17 +10,13 @@ COPY . .
 
 RUN npm run build
 
-FROM node:20-alpine AS runtime
-
-RUN apk add --no-cache ffmpeg
+FROM node:22-alpine AS runtime
 
 WORKDIR /app
 
 ENV NODE_ENV=production
 
 COPY package*.json ./
-COPY packages/qq-music-api/package.json ./packages/qq-music-api/package.json
-COPY --from=builder /app/packages/qq-music-api/dist ./packages/qq-music-api/dist
 
 RUN npm ci --omit=dev
 

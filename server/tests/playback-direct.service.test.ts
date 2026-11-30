@@ -133,4 +133,35 @@ describe("playback.service direct playback", () => {
         playbackService.clearCurrentSong("unit-client-b");
         assert.equal(playbackService.getCurrentSong("unit-client-b"), null);
     });
+
+    it("publishes room playback only when roomId is provided and isolates rooms", async () => {
+        const playbackService = await import("../services/playback.service.js");
+        await playbackService.resolveDirectPlayback("unit-room-host", {
+            songmid: "direct-cached-song",
+            songname: "Direct Cached Song",
+            singer: "Direct Tester",
+            albumname: "Direct Album",
+            albummid: "direct-album",
+        });
+        assert.equal(playbackService.getRoomCurrentSong("room-alpha"), null);
+
+        await playbackService.resolveDirectPlayback(
+            "unit-room-host",
+            {
+                songmid: "direct-cached-song",
+                songname: "Direct Cached Song",
+                singer: "Direct Tester",
+                albumname: "Direct Album",
+                albummid: "direct-album",
+            },
+            null,
+            "room-alpha",
+        );
+
+        assert.equal(playbackService.getRoomCurrentSong("room-alpha")?.songmid, "direct-cached-song");
+        assert.equal(playbackService.getRoomCurrentSong("room-beta"), null);
+
+        playbackService.clearCurrentSong("unit-room-host", "room-alpha");
+        assert.equal(playbackService.getRoomCurrentSong("room-alpha"), null);
+    });
 });

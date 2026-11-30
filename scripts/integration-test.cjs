@@ -178,6 +178,8 @@ async function main() {
     await waitForServer(baseUrl);
     const clientAHeaders = { 'X-Echo-Client-Id': 'integration-client-a' };
     const clientBHeaders = { 'X-Echo-Client-Id': 'integration-client-b' };
+    const roomHeaders = { 'X-Echo-Room-Id': 'integration-room-1' };
+    const otherRoomHeaders = { 'X-Echo-Room-Id': 'integration-room-2' };
 
     const initialStatus = await requestJson(baseUrl, '/api/player/status', { headers: clientAHeaders });
     assert(initialStatus.status === 200, 'player status should return 200');
@@ -190,7 +192,8 @@ async function main() {
     });
     assert(badPlay.status === 400, 'play without songmid should return 400');
 
-    const play = await requestJson(baseUrl, '/api/player/play', {
+    // Standalone playback without roomId must remain isolated per clientId
+    const standalonePlay = await requestJson(baseUrl, '/api/player/play', {
       method: 'POST',
       headers: { ...clientAHeaders, 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -201,54 +204,75 @@ async function main() {
         albummid: 'integration-album',
       }),
     });
-    assert(play.status === 200, `cached play should return 200, got ${play.status}`);
+    assert(standalonePlay.status === 200, `standalone cached play should return 200, got ${standalonePlay.status}`);
+    assert(standalonePlay.body.playUrl === `/api/offline-library/audio/${songmid}`, 'cached play should use direct cached audio URL');
+
+    const standaloneClientBStatus = await requestJson(baseUrl, '/api/player/status', { headers: clientBHeaders });
+    assert(standaloneClientBStatus.body.currentSong === null, 'standalone play should not leak to other clients without roomId');
+
+    // Explicit Listen-Together room playback
+    const play = await requestJson(baseUrl, '/api/player/play', {
+      method: 'POST',
+      headers: { ...clientAHeaders, ...roomHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        songmid,
+        songname: 'Cached Integration Song',
+        singer: 'Integration Tester',
+        albumname: 'Integration Album',
+        albummid: 'integration-album',
+      }),
+    });
+    assert(play.status === 200, `cached room play should return 200, got ${play.status}`);
     assert(play.body.playUrl === `/api/offline-library/audio/${songmid}`, 'cached play should use direct cached audio URL');
     assert(play.body.song?.playQuality === 'local-cache', 'cached play should mark local-cache quality');
 
     const audio = await fetch(`${baseUrl}${play.body.playUrl}`);
     assert(audio.status === 200, 'direct cached audio should be streamable');
 
-    const playingStatus = await requestJson(baseUrl, '/api/player/status', { headers: clientAHeaders });
-    assert(playingStatus.body.currentSong?.songmid === songmid, 'status should expose current song after play');
+    const playingStatus = await requestJson(baseUrl, '/api/player/status', { headers: { ...clientAHeaders, ...roomHeaders } });
+    assert(playingStatus.body.currentSong?.songmid === songmid, 'room status should expose current song after play');
 
-    const otherClientStatus = await requestJson(baseUrl, '/api/player/status', { headers: clientBHeaders });
-    assert(otherClientStatus.body.currentSong?.songmid === songmid, 'other client should preview room current song');
-    assert(otherClientStatus.body.previewOnly === true, 'other client should only preview before local play');
-    assert(otherClientStatus.body.playing === false, 'other client should not auto-play room current song');
+    const otherClientStatus = await requestJson(baseUrl, '/api/player/status', { headers: { ...clientBHeaders, ...roomHeaders } });
+    assert(otherClientStatus.body.currentSong?.songmid === songmid, 'other client in same room should preview room current song');
+    assert(otherClientStatus.body.previewOnly === true, 'other client in room should only preview before local play');
+    assert(otherClientStatus.body.playing === false, 'other client in room should not auto-play room current song');
+
+    const otherRoomStatus = await requestJson(baseUrl, '/api/player/status', { headers: { ...clientBHeaders, ...otherRoomHeaders } });
+    assert(otherRoomStatus.body.currentSong === null, 'different room should remain isolated');
 
     const heartbeatA = await requestJson(baseUrl, '/api/player/heartbeat', {
       method: 'POST',
-      headers: { ...clientAHeaders, 'content-type': 'application/json' },
+      headers: { ...clientAHeaders, ...roomHeaders, 'content-type': 'application/json' },
       body: JSON.stringify({ listening: true, previewOnly: false }),
     });
     assert(heartbeatA.status === 200, 'heartbeat should return 200');
 
     const heartbeatB = await requestJson(baseUrl, '/api/player/heartbeat', {
       method: 'POST',
-      headers: { ...clientBHeaders, 'content-type': 'application/json' },
+      headers: { ...clientBHeaders, ...roomHeaders, 'content-type': 'application/json' },
       body: JSON.stringify({ listening: false, previewOnly: true }),
     });
-    assert(heartbeatB.body.presence?.online === 2, 'presence should count both clients online');
-    assert(heartbeatB.body.presence?.listening === 1, 'presence should count one listening client');
-    assert(heartbeatB.body.presence?.previewing === 1, 'presence should count one previewing client');
+    assert(heartbeatB.body.presence?.online === 2, 'presence should count both clients online in room');
+    assert(heartbeatB.body.presence?.listening === 1, 'presence should count one listening client in room');
+    assert(heartbeatB.body.presence?.previewing === 1, 'presence should count one previewing client in room');
 
     const skip = await requestJson(baseUrl, '/api/player/skip', {
       method: 'POST',
-      headers: clientBHeaders,
+      headers: { ...clientBHeaders, ...roomHeaders },
     });
     assert(skip.status === 200 && skip.body.success === true, 'skip should succeed');
 
-    const afterOtherClientSkip = await requestJson(baseUrl, '/api/player/status', { headers: clientAHeaders });
-    assert(afterOtherClientSkip.body.currentSong?.songmid === songmid, 'other client skip should not clear client A');
+    const afterOtherClientSkip = await requestJson(baseUrl, '/api/player/status', { headers: { ...clientAHeaders, ...roomHeaders } });
+    assert(afterOtherClientSkip.body.currentSong?.songmid === songmid, 'other client skip should not clear room host song');
 
     const ownSkip = await requestJson(baseUrl, '/api/player/skip', {
       method: 'POST',
-      headers: clientAHeaders,
+      headers: { ...clientAHeaders, ...roomHeaders },
     });
     assert(ownSkip.status === 200 && ownSkip.body.success === true, 'own client skip should succeed');
 
-    const skippedStatus = await requestJson(baseUrl, '/api/player/status', { headers: clientAHeaders });
-    assert(skippedStatus.body.currentSong === null, 'status should clear current song after skip');
+    const skippedStatus = await requestJson(baseUrl, '/api/player/status', { headers: { ...clientAHeaders, ...roomHeaders } });
+    assert(skippedStatus.body.currentSong === null, 'room status should clear current song after host skip');
 
     const missingAudio = await requestJson(baseUrl, '/api/offline-library/audio/missing-song');
     assert(missingAudio.status === 404, 'missing cached audio should return 404');
@@ -257,8 +281,10 @@ async function main() {
       player: {
         initialStatus: initialStatus.status,
         badPlayStatus: badPlay.status,
+        standaloneIsolated: standaloneClientBStatus.body.currentSong === null,
         playUrl: play.body.playUrl,
         otherClientPreviewOnly: otherClientStatus.body.previewOnly === true,
+        otherRoomIsolated: otherRoomStatus.body.currentSong === null,
         presence: heartbeatB.body.presence,
         ownSkipStatus: ownSkip.status,
       },

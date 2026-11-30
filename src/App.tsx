@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Music, Library, X, Copy, Check, Settings, Radio } from 'lucide-react';
+import { Music, Library, X, Settings, Radio } from 'lucide-react';
 import { useStore } from './store';
 import Player from './components/Player';
 import MusicPanel from './components/MusicPanel';
@@ -9,16 +9,12 @@ import CookieDialog from './components/dialogs/CookieDialog';
 import { extractQQMusicUin } from './utils/qqMusicCookie';
 
 type Tab = 'player' | 'library' | 'panel';
-const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 export default function App() {
   const { cookie } = useStore();
   const [tab, setTab] = useState<Tab>('player');
   const [showCookie, setShowCookie] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const podcastUrl = `${window.location.origin}/api/offline-library/podcast.xml`;
   const authorizedQQ = useMemo(() => extractQQMusicUin(cookie), [cookie]);
 
   // MD3 ripple effect helper
@@ -222,25 +218,6 @@ export default function App() {
                   <button onClick={() => { setShowCookie(true); setShowSettings(false); }} className="w-full py-3 rounded-full bg-md-secondary-container hover:bg-md-secondary-container/80 text-md-on-secondary-container font-medium text-sm transition-colors flex items-center justify-center gap-2">
                     {cookie ? '更换 Cookie' : '绑定 QQ 音乐 Cookie'}
                   </button>
-                </div>
-
-                {/* Podcast */}
-                <div className="rounded-[20px] bg-md-surface border border-md-outline-variant/20 p-5 shadow-sm">
-                  <div className="font-medium tracking-tight mb-2">Podcast 订阅</div>
-                  <p className="text-[13px] text-md-on-surface-variant leading-relaxed mb-4">
-                    {isIOS ? '在 Podcasts App 中订阅离线曲库，实现后台播放和 CarPlay。' : '复制链接到 iOS Podcasts App 即可订阅离线曲库。'}
-                  </p>
-                  <div className="flex items-center gap-2 bg-md-surface-container-lowest p-2 rounded-2xl border border-md-outline-variant/20">
-                    <code className="flex-1 text-[12px] px-2 truncate select-all font-mono text-md-on-surface-variant">
-                      {podcastUrl}
-                    </code>
-                    <button
-                      onClick={() => { navigator.clipboard.writeText(podcastUrl); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
-                      className="shrink-0 w-10 h-10 flex items-center justify-center rounded-full bg-md-secondary-container text-md-on-secondary-container hover:bg-md-secondary-container/80 transition-colors"
-                    >
-                      {copied ? <Check className="w-[18px] h-[18px]" /> : <Copy className="w-[18px] h-[18px]" />}
-                    </button>
-                  </div>
                 </div>
               </div>
             </motion.div>

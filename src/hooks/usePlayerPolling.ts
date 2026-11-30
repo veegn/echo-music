@@ -1,48 +1,60 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { SongInfo } from '../store';
 
 interface UsePlayerPollingOptions {
   clientId: string;
+  roomId: string;
   setCurrentSong: (song: SongInfo | null) => void;
   onStatus?: (data: any) => boolean;
-  fast?: boolean;
 }
 
 /**
- * Polls /api/player/status every 5 seconds and syncs visible song state.
- * Audio playback is intentionally gated behind a local user gesture.
+ * When roomId is present, syncs Listen-Together room status via SSE (/api/player/events).
+ * When roomId is empty (default standalone mode), stays completely idle.
  */
 export function usePlayerPolling({
   clientId,
+  roomId,
   setCurrentSong,
   onStatus,
-  fast = false,
 }: UsePlayerPollingOptions) {
+  const onStatusRef = useRef(onStatus);
+  const setCurrentSongRef = useRef(setCurrentSong);
+  onStatusRef.current = onStatus;
+  setCurrentSongRef.current = setCurrentSong;
+
   useEffect(() => {
+    if (!roomId) return;
+
     const applyStatus = (data: any) => {
-      if (onStatus?.(data)) return;
+      if (onStatusRef.current?.(data)) return;
       if (data.currentSong) {
-        setCurrentSong(data.currentSong);
+        setCurrentSongRef.current(data.currentSong);
       } else {
-        setCurrentSong(null);
+        setCurrentSongRef.current(null);
       }
     };
 
-    const poll = async () => {
+    const fetchInitialStatus = async () => {
       try {
-        const res = await fetch('/api/player/status', {
-          headers: { 'X-Echo-Client-Id': clientId },
+        const res = await fetch(`/api/player/status?roomId=${encodeURIComponent(roomId)}`, {
+          headers: {
+            'X-Echo-Client-Id': clientId,
+            'X-Echo-Room-Id': roomId,
+          },
         });
         const data = await res.json();
         applyStatus(data);
       } catch (error) {
-        console.warn('Failed to poll player status', error);
+        console.warn('Failed to fetch player status', error);
       }
     };
 
     let events: EventSource | null = null;
     if (typeof EventSource !== 'undefined') {
-      events = new EventSource(`/api/player/events?clientId=${encodeURIComponent(clientId)}`);
+      events = new EventSource(
+        `/api/player/events?clientId=${encodeURIComponent(clientId)}&roomId=${encodeURIComponent(roomId)}`,
+      );
       events.addEventListener('status', (event) => {
         try {
           applyStatus(JSON.parse((event as MessageEvent).data));
@@ -50,13 +62,12 @@ export function usePlayerPolling({
           console.warn('Failed to parse player event', error);
         }
       });
+    } else {
+      void fetchInitialStatus();
     }
 
-    poll();
-    const t = setInterval(poll, fast ? 3000 : 10000);
     return () => {
       events?.close();
-      clearInterval(t);
     };
-  }, [clientId, fast, setCurrentSong, onStatus]);
+  }, [clientId, roomId]);
 }

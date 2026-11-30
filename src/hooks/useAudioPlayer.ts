@@ -1,5 +1,4 @@
 import { useRef, useState, useEffect, useCallback } from 'react';
-import type { SongInfo } from '../store';
 
 /**
  * Manages the HTML5 Audio element and direct audio playback.
@@ -11,10 +10,22 @@ export function useAudioPlayer() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [audioLoading, setAudioLoading] = useState(false);
-  const [needsActivation, setNeedsActivation] = useState(false);
   const [playUrl, setPlayUrl] = useState('');
+  const [playVersion, setPlayVersion] = useState(0);
 
-  // When playUrl changes, load it into native audio.
+  const loadPlayUrl = useCallback((url: string) => {
+    setPlayUrl(url);
+    setPlayVersion((v) => v + 1);
+  }, []);
+
+  const pauseAudio = useCallback(() => {
+    if (audioRef.current && !audioRef.current.paused) {
+      audioRef.current.pause();
+    }
+    setIsPlaying(false);
+  }, []);
+
+  // When playUrl or playVersion changes, load it into native audio.
   useEffect(() => {
     if (!playUrl || !audioRef.current) return;
 
@@ -27,45 +38,39 @@ export function useAudioPlayer() {
       if (cancelled) return;
       setAudioLoading(false);
       setIsPlaying(true);
-      setNeedsActivation(false);
     }).catch(() => {
       if (cancelled) return;
       setAudioLoading(false);
-      setNeedsActivation(true);
+      setIsPlaying(false);
     });
 
     return () => {
       cancelled = true;
     };
-  }, [playUrl]);
+  }, [playUrl, playVersion]);
 
   // Toggle play/pause
   const togglePlay = useCallback(() => {
     if (!audioRef.current) return;
     if (audioRef.current.paused) {
-      audioRef.current.play().then(() => setIsPlaying(true)).catch(() => setNeedsActivation(true));
+      audioRef.current.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
     } else {
       audioRef.current.pause();
       setIsPlaying(false);
     }
   }, []);
 
-  // iOS audio activation
-  const activateAudio = useCallback(async (currentSong: SongInfo | null, playSong: (song: SongInfo) => void) => {
-    if (!audioRef.current) return;
-    const a = audioRef.current;
-    a.muted = true;
-    a.src = 'data:audio/wav;base64,UklGRigAAABXQVZFRm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQQAAAAAAP8A/w==';
-    try { await a.play(); a.pause(); a.muted = false; } catch {}
-    if (currentSong) playSong(currentSong);
-    setNeedsActivation(false);
-  }, []);
-
   // Clean up on playback reset
   const resetPlayback = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.removeAttribute('src');
+      audioRef.current.load();
+    }
     setPlayUrl('');
     setCurrentTime(0);
     setIsPlaying(false);
+    setAudioLoading(false);
   }, []);
 
   return {
@@ -75,11 +80,10 @@ export function useAudioPlayer() {
     currentTime,
     setCurrentTime,
     audioLoading,
-    needsActivation,
     playUrl,
-    setPlayUrl,
+    loadPlayUrl,
+    pauseAudio,
     togglePlay,
-    activateAudio,
     resetPlayback,
   };
 }

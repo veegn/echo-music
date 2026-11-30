@@ -31,6 +31,9 @@ interface AppState {
   /** Stable browser-local playback session id */
   clientId: string;
 
+  /** Optional Listen-Together room id (empty = standalone local playback) */
+  roomId: string;
+
   /** QQ Music VIP Cookie (stored in localStorage) */
   cookie: string;
 
@@ -40,6 +43,8 @@ interface AppState {
   showToast: (message: string, type?: 'info' | 'success' | 'error') => void;
   clearToast: () => void;
   setCookie: (cookie: string) => void;
+  joinRoom: (roomId: string) => boolean;
+  leaveRoom: () => void;
 
   /** Request Player to play a song (called from MusicPanel, OfflineLibrary, etc.) */
   requestPlay: (song: SongInfo) => void;
@@ -49,7 +54,39 @@ interface AppState {
 
 const COOKIE_KEY = 'echo_music_cookie';
 const CLIENT_ID_KEY = 'echo_music_client_id';
+const SAFE_ROOM_ID_RE = /^[a-zA-Z0-9._-]{1,64}$/;
 let playSeq = 0;
+
+export function normalizeRoomId(raw: string): string {
+  const trimmed = raw.trim();
+  return SAFE_ROOM_ID_RE.test(trimmed) ? trimmed : '';
+}
+
+export function createRandomRoomId(): string {
+  return Math.random().toString(36).slice(2, 8);
+}
+
+function loadInitialRoomId(): string {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return normalizeRoomId(params.get('room') || params.get('roomId') || '');
+  } catch {
+    return '';
+  }
+}
+
+function syncRoomUrl(roomId: string): void {
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('roomId');
+    if (roomId) {
+      url.searchParams.set('room', roomId);
+    } else {
+      url.searchParams.delete('room');
+    }
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+  } catch {}
+}
 
 function loadCookie(): string {
   try {
@@ -81,6 +118,7 @@ function loadClientId(): string {
 export const useStore = create<AppState>((set, get) => ({
   toast: null,
   clientId: loadClientId(),
+  roomId: loadInitialRoomId(),
   cookie: loadCookie(),
   pendingPlaySong: null,
 
@@ -103,6 +141,19 @@ export const useStore = create<AppState>((set, get) => ({
       }
     } catch {}
     set({ cookie });
+  },
+
+  joinRoom: (rawRoomId) => {
+    const next = normalizeRoomId(rawRoomId);
+    if (!next) return false;
+    syncRoomUrl(next);
+    set({ roomId: next });
+    return true;
+  },
+
+  leaveRoom: () => {
+    syncRoomUrl('');
+    set({ roomId: '' });
   },
 
   requestPlay: (song) => {

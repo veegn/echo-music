@@ -82,11 +82,6 @@ export default function createQQMusicRouter(): Router {
         res.json({ ...result, list: extractPlaylistList(result) });
     }));
 
-    router.get("/recommend/playlist/u", asyncHandler(async (req, res) => {
-        const cookie = getCookie(req);
-        res.json(await qqMusicService.getRecommendPlaylist(cookie));
-    }));
-
     router.get("/lyric", asyncHandler(async (req, res) => {
         const { songmid } = req.query;
         if (!songmid) return badRequest(res, "songmid is required");
@@ -98,10 +93,6 @@ export default function createQQMusicRouter(): Router {
         const cookie = getCookie(req);
         if (!id) return badRequest(res, "Songlist ID is required");
         res.json(await qqMusicService.getSonglistDetail(id as string, cookie));
-    }));
-
-    router.get("/radio/categories", asyncHandler(async (_req, res) => {
-        res.json(await qqMusicService.getRadioCategories());
     }));
 
     router.get("/radio/songs", asyncHandler(async (req, res) => {

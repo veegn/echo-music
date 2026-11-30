@@ -6,8 +6,8 @@ const TAG = "PlayerRoutes";
 const SAFE_CLIENT_ID_RE = /^[a-zA-Z0-9._:-]{1,128}$/;
 
 /**
- * 播放器 API — 按浏览器客户端隔离播放状态。
- * 客户端通过 X-Echo-Client-Id 传入稳定 id，避免多人访问时互相覆盖当前歌曲。
+ * 播放器 API — 默认按浏览器客户端隔离播放状态；
+ * 仅当显式传入 roomId（X-Echo-Room-Id 或 query.roomId）时，才加入对应“一起听”房间进行状态同步。
  */
 
 function asyncHandler(fn: (req: Request, res: Response) => Promise<void>) {
@@ -26,26 +26,46 @@ function getClientId(req: Request): string {
     return SAFE_CLIENT_ID_RE.test(clientId) ? clientId : "default";
 }
 
-function buildStatusPayload(clientId: string) {
+function getRoomId(req: Request): string {
+    return playbackService.normalizeRoomId(
+        req.get("x-echo-room-id") || req.query.roomId || (req.body && typeof req.body === "object" ? req.body.roomId : ""),
+    );
+}
+
+function buildStatusPayload(clientId: string, roomId = "") {
     const ownSong = playbackService.getCurrentSong(clientId);
-    const publicSong = playbackService.getPublicCurrentSong();
-    const song = publicSong || ownSong;
-    const isOwnPublicSong = Boolean(
+    if (!roomId) {
+        return {
+            clientId,
+            roomId: "",
+            currentSong: ownSong,
+            playing: Boolean(ownSong?.playUrl),
+            previewOnly: false,
+            roomSeq: 0,
+            roomStartedAt: 0,
+            serverTime: Date.now(),
+            presence: { online: 0, listening: 0, previewing: 0 },
+        };
+    }
+
+    const roomSong = playbackService.getRoomCurrentSong(roomId);
+    const isOwnRoomSong = Boolean(
         ownSong?.playUrl &&
-        song?.songmid &&
-        ownSong.songmid === song.songmid &&
-        ownSong.playUrl === song.playUrl,
+        roomSong?.songmid &&
+        ownSong.songmid === roomSong.songmid &&
+        ownSong.playUrl === roomSong.playUrl,
     );
 
     return {
         clientId,
-        currentSong: song,
-        playing: isOwnPublicSong,
-        previewOnly: !isOwnPublicSong && !!song,
-        roomSeq: song?.roomSeq ?? 0,
-        roomStartedAt: song?.roomStartedAt ?? 0,
+        roomId,
+        currentSong: roomSong,
+        playing: isOwnRoomSong,
+        previewOnly: !isOwnRoomSong && !!roomSong,
+        roomSeq: roomSong?.roomSeq ?? 0,
+        roomStartedAt: roomSong?.roomStartedAt ?? 0,
         serverTime: Date.now(),
-        presence: playbackService.getPresenceStats(),
+        presence: playbackService.getPresenceStats(roomId),
     };
 }
 
@@ -54,24 +74,33 @@ export default function createPlayerRouter(): Router {
 
     /**
      * GET /api/player/status
-     * 返回当前播放状态
+     * 返回当前播放状态（未传 roomId 时仅返回当前 clientId 的独立状态）
      */
     router.get("/status", (req: Request, res: Response) => {
         const clientId = getClientId(req);
-        res.json(buildStatusPayload(clientId));
+        const roomId = getRoomId(req);
+        res.json(buildStatusPayload(clientId, roomId));
     });
 
     router.post("/heartbeat", (req: Request, res: Response) => {
         const clientId = getClientId(req);
-        playbackService.updateClientPresence(clientId, {
-            listening: Boolean(req.body?.listening),
-            previewOnly: Boolean(req.body?.previewOnly),
-        });
-        res.json({ success: true, presence: playbackService.getPresenceStats() });
+        const roomId = getRoomId(req);
+        const presence = roomId
+            ? playbackService.updateClientPresence(
+                clientId,
+                {
+                    listening: Boolean(req.body?.listening),
+                    previewOnly: Boolean(req.body?.previewOnly),
+                },
+                roomId,
+            )
+            : { online: 0, listening: 0, previewing: 0 };
+        res.json({ success: true, roomId, presence });
     });
 
     router.get("/events", (req: Request, res: Response) => {
         const clientId = getClientId(req);
+        const roomId = getRoomId(req);
         res.setHeader("Content-Type", "text/event-stream");
         res.setHeader("Cache-Control", "no-cache, no-transform");
         res.setHeader("Connection", "keep-alive");
@@ -79,11 +108,13 @@ export default function createPlayerRouter(): Router {
 
         const sendStatus = () => {
             res.write(`event: status\n`);
-            res.write(`data: ${JSON.stringify(buildStatusPayload(clientId))}\n\n`);
+            res.write(`data: ${JSON.stringify(buildStatusPayload(clientId, roomId))}\n\n`);
         };
 
         sendStatus();
-        const unsubscribe = playbackService.subscribeRoomEvents(sendStatus);
+        const unsubscribe = roomId
+            ? playbackService.subscribeRoomEvents(roomId, sendStatus)
+            : () => {};
         const keepAlive = setInterval(() => {
             res.write(`event: ping\n`);
             res.write(`data: ${JSON.stringify({ serverTime: Date.now() })}\n\n`);
@@ -103,6 +134,7 @@ export default function createPlayerRouter(): Router {
      */
     router.post("/play", asyncHandler(async (req: Request, res: Response) => {
         const clientId = getClientId(req);
+        const roomId = getRoomId(req);
         const song = req.body;
         const cookie = req.get("x-qqmusic-cookie") || null;
         if (!song?.songmid) {
@@ -110,9 +142,10 @@ export default function createPlayerRouter(): Router {
             return;
         }
 
-        if (playbackService.isCurrentSong(clientId, String(song.songmid))) {
+        if (playbackService.isCurrentSong(clientId, String(song.songmid), roomId)) {
             res.json({
                 clientId,
+                roomId,
                 playUrl: playbackService.getCurrentSong(clientId)?.playUrl,
                 song: playbackService.getCurrentSong(clientId),
                 reused: true,
@@ -121,12 +154,13 @@ export default function createPlayerRouter(): Router {
         }
 
         try {
-            const result = await playbackService.resolveDirectPlayback(clientId, song, cookie);
+            const result = await playbackService.resolveDirectPlayback(clientId, song, cookie, roomId);
 
             if (result.ok === false) {
                 if (result.reason === "superseded") {
                     res.status(202).json({
                         clientId,
+                        roomId,
                         pending: true,
                         superseded: true,
                         song: playbackService.getCurrentSong(clientId),
@@ -135,6 +169,7 @@ export default function createPlayerRouter(): Router {
                 }
                 res.json({
                     clientId,
+                    roomId,
                     error: result.message || "Failed to resolve playback URL",
                     playable: false,
                     song: playbackService.getCurrentSong(clientId),
@@ -144,6 +179,7 @@ export default function createPlayerRouter(): Router {
 
             res.json({
                 clientId,
+                roomId,
                 playUrl: result.playUrl,
                 song: playbackService.getCurrentSong(clientId),
             });
@@ -168,8 +204,9 @@ export default function createPlayerRouter(): Router {
      */
     router.post("/skip", (req: Request, res: Response) => {
         const clientId = getClientId(req);
-        playbackService.clearCurrentSong(clientId);
-        res.json({ success: true, clientId });
+        const roomId = getRoomId(req);
+        playbackService.clearCurrentSong(clientId, roomId);
+        res.json({ success: true, clientId, roomId });
     });
 
     return router;

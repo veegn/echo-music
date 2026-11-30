@@ -1,6 +1,6 @@
-import React, { useRef, useState, useEffect } from "react";
+import React from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, Pause, Play, RefreshCw, Trash2, Disc3, Loader2 } from "lucide-react";
+import { X, Play, RefreshCw, Trash2, Disc3 } from "lucide-react";
 
 type OfflineTrack = {
   songmid: string;
@@ -31,75 +31,23 @@ const formatSize = (size: number) => {
 const formatTime = (value: string) =>
   value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "-";
 
-
-
 interface OfflinePlayerModalProps {
   track: OfflineTrack | null;
   busy: "refresh" | "delete" | null;
   onClose: () => void;
+  onPlay: () => void;
   onRecache: () => void;
   onDelete: () => void;
 }
-
-const formatDuration = (sec: number) => {
-  if (isNaN(sec) || sec === Infinity) return "0:00";
-  const minutes = Math.floor(sec / 60);
-  const seconds = Math.floor(sec % 60);
-  return `${minutes}:${seconds < 10 ? "0" : ""}${seconds}`;
-};
 
 const OfflinePlayerModal: React.FC<OfflinePlayerModalProps> = ({
   track,
   busy,
   onClose,
+  onPlay,
   onRecache,
   onDelete,
 }) => {
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
-  const [autoPlayFailed, setAutoPlayFailed] = useState(false);
-  const [audioLoading, setAudioLoading] = useState(false);
-
-  useEffect(() => {
-    setIsPlaying(false);
-    setCurrentTime(0);
-    setDuration(0);
-    setAutoPlayFailed(false);
-    setAudioLoading(false);
-  }, [track?.songmid]);
-
-  useEffect(() => {
-    if (!track || !audioRef.current) return;
-
-    let cancelled = false;
-    const audio = audioRef.current;
-    setAudioLoading(true);
-    audio.src = track.audioUrl;
-    audio.load();
-    audio.play().then(() => {
-      if (cancelled) return;
-      setAudioLoading(false);
-      setIsPlaying(true);
-      setAutoPlayFailed(false);
-    }).catch(() => {
-      if (cancelled) return;
-      setAudioLoading(false);
-      setIsPlaying(false);
-      setAutoPlayFailed(true);
-    });
-    return () => { cancelled = true; };
-  }, [track?.songmid, track?.audioUrl]);
-
-  const handleSeekChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const seekTo = parseFloat(e.target.value);
-    if (audioRef.current) {
-      audioRef.current.currentTime = seekTo;
-      setCurrentTime(seekTo);
-    }
-  };
-
   if (!track) return null;
 
   return (
@@ -127,7 +75,7 @@ const OfflinePlayerModal: React.FC<OfflinePlayerModalProps> = ({
             <motion.img
               key={track.songmid}
               initial={{ opacity: 0, scale: 1.15 }}
-              animate={{ opacity: 0.2, scale: isPlaying ? 1.3 : 1.15 }}
+              animate={{ opacity: 0.2, scale: 1.15 }}
               exit={{ opacity: 0, scale: 1.1 }}
               transition={{ duration: 0.6 }}
               src={track.coverUrl}
@@ -151,7 +99,7 @@ const OfflinePlayerModal: React.FC<OfflinePlayerModalProps> = ({
               <div className="flex flex-1 flex-col justify-between p-6 sm:p-10">
                 <div>
                   <div className="mb-4 text-[11px] font-bold uppercase tracking-[0.24em] text-md-primary">
-                    Offline Library Player
+                    Offline Library Track
                   </div>
                   <h2 className="text-[32px] font-black leading-tight tracking-tight text-md-on-surface sm:text-[40px] bg-clip-text text-transparent bg-gradient-to-r from-white via-white to-white/75">
                     {track.songname}
@@ -161,64 +109,17 @@ const OfflinePlayerModal: React.FC<OfflinePlayerModalProps> = ({
                 </div>
 
                 <div className="mt-8">
-                  {/* Seekbar duration progress slider */}
-                  <div className="space-y-2 mt-4 mb-6">
-                    <div className="relative group flex items-center">
-                      <input
-                        type="range"
-                        min="0"
-                        max={duration || 100}
-                        value={currentTime}
-                        onChange={handleSeekChange}
-                        className="w-full h-1.5 rounded-full bg-white/10 outline-none appearance-none cursor-pointer accent-md-primary hover:h-2 transition-all shadow-inner"
-                        style={{
-                          background: `linear-gradient(to right, var(--color-md-primary) 0%, var(--color-md-primary) ${
-                            duration ? (currentTime / duration) * 100 : 0
-                          }%, rgba(255, 255, 255, 0.1) ${
-                            duration ? (currentTime / duration) * 100 : 0
-                          }%, rgba(255, 255, 255, 0.1) 100%)`,
-                        }}
-                      />
-                    </div>
-                    <div className="flex justify-between text-xs font-bold text-md-on-surface-variant/60">
-                      <span>{formatDuration(currentTime)}</span>
-                      <span>{formatDuration(duration)}</span>
-                    </div>
-                  </div>
-
-                  {/* Audio loading indicator */}
-                  {audioLoading && (
-                    <div className="mb-6 flex items-center justify-center gap-3 text-[13px] font-medium text-md-tertiary px-4 py-2 bg-md-tertiary-container/30 rounded-full w-fit">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      正在加载音频...
-                    </div>
-                  )}
-
                   <div className="flex flex-wrap items-center justify-between gap-6">
-                    <div className="flex items-center gap-6">
+                    <div className="flex items-center gap-4">
                       <motion.button
-                        onClick={() => {
-                          if (!audioRef.current) return;
-                          if (audioRef.current.paused) {
-                            audioRef.current.play().then(() => {
-                              setIsPlaying(true);
-                              setAutoPlayFailed(false);
-                            }).catch(() => setAutoPlayFailed(true));
-                          } else {
-                            audioRef.current.pause();
-                            setIsPlaying(false);
-                          }
-                        }}
-                        whileHover={{ scale: 1.08 }}
-                        whileTap={{ scale: 0.92 }}
-                        className="flex h-16 w-16 cursor-pointer items-center justify-center rounded-full bg-md-primary text-md-on-primary shadow-lg shadow-md-primary/10 hover:bg-md-primary/95 transition-colors"
-                        title={isPlaying ? "暂停" : "播放"}
+                        onClick={onPlay}
+                        whileHover={{ scale: 1.04 }}
+                        whileTap={{ scale: 0.96 }}
+                        className="flex items-center gap-2.5 h-12 px-6 cursor-pointer rounded-full bg-md-primary text-md-on-primary text-[14px] font-bold shadow-lg shadow-md-primary/10 hover:bg-md-primary/95 transition-colors"
+                        title="在播放器中播放"
                       >
-                        {isPlaying ? (
-                          <Pause className="h-7 w-7 fill-current" />
-                        ) : (
-                          <Play className="h-7 w-7 fill-current ml-1" />
-                        )}
+                        <Play className="h-4 w-4 fill-current" />
+                        立即播放
                       </motion.button>
                       <div className="text-[13px] font-semibold text-md-on-surface-variant bg-white/5 border border-white/5 px-3 py-1.5 rounded-full shadow-inner">
                         缓存体积 {formatSize(track.audioSize)}
@@ -251,43 +152,18 @@ const OfflinePlayerModal: React.FC<OfflinePlayerModalProps> = ({
                       </motion.button>
                     </div>
                   </div>
-
-                  <audio
-                    ref={audioRef}
-                    preload="metadata"
-                    onTimeUpdate={() => {
-                      if (audioRef.current) setCurrentTime(audioRef.current.currentTime);
-                    }}
-                    onDurationChange={() => {
-                      if (audioRef.current) setDuration(audioRef.current.duration);
-                    }}
-                    onLoadedMetadata={() => {
-                      if (audioRef.current) {
-                        setCurrentTime(audioRef.current.currentTime);
-                        setDuration(audioRef.current.duration);
-                      }
-                    }}
-                    onPlay={() => setIsPlaying(true)}
-                    onPause={() => setIsPlaying(false)}
-                    onEnded={() => setIsPlaying(false)}
-                    className="hidden"
-                  />
                 </div>
               </div>
 
               {/* Album art cover floating frame */}
               <div className="relative flex items-center justify-center p-6 lg:p-10 lg:w-80 xl:w-96 shrink-0 bg-white/2 border-l border-white/5">
-                <motion.div 
-                  className="relative aspect-square w-full max-w-[260px] overflow-hidden rounded-[24px] shadow-2xl border border-white/10"
-                >
-                  <motion.img
+                <div className="relative aspect-square w-full max-w-[260px] overflow-hidden rounded-[24px] shadow-2xl border border-white/10">
+                  <img
                     src={track.coverUrl}
                     alt={track.songname}
                     className="h-full w-full object-cover"
-                    animate={{ scale: isPlaying ? 1.06 : 1 }}
-                    transition={{ duration: 0.8, ease: "easeOut" }}
                   />
-                </motion.div>
+                </div>
                 <div className="absolute inset-0 bg-md-surface-dim/10 mix-blend-overlay pointer-events-none" />
               </div>
             </div>
@@ -319,12 +195,6 @@ const OfflinePlayerModal: React.FC<OfflinePlayerModalProps> = ({
                 </div>
               </div>
             </div>
-
-            {autoPlayFailed && (
-              <div className="mt-6 rounded-[16px] bg-md-error-container text-md-on-error-container px-5 py-4 text-[14px] font-bold shadow-md animate-pulse">
-                浏览器拦截了自动播放，请点击播放按钮继续。
-              </div>
-            )}
           </div>
         </motion.div>
       </motion.div>

@@ -7,6 +7,7 @@ import {
   Search,
 } from "lucide-react";
 import { formatSize, formatTime } from "../utils/music";
+import { useStore } from "../store";
 import OfflinePlayerModal from "./offline/OfflinePlayerModal";
 import OfflineTrackItem from "./offline/OfflineTrackItem";
 
@@ -56,44 +57,29 @@ type CacheJobInfo = {
 
 const PAGE_SIZE = 20;
 
+const toFriendlyErrorMessage = (error: unknown, fallback: string) => {
+  const raw = error instanceof Error ? error.message : String(error || "");
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.includes("@aws-sdk") ||
+    lower.includes("deserialization error") ||
+    lower.includes("unknownerror") ||
+    lower.includes("<html")
+  ) {
+    return "对象存储服务暂时不可用，请检查存储服务状态或稍后重试";
+  }
+  return trimmed;
+};
+
 const getSongmidFromPathname = (pathname: string) => {
   const match = pathname.match(/^\/offline-library\/([^/?#]+)/);
   return match ? decodeURIComponent(match[1]) : null;
 };
 
-function updateSeoMeta(selectedTrack: OfflineTrack | null) {
-  const title = selectedTrack
-    ? `${selectedTrack.songname} - ${selectedTrack.singer} | Echo Music 离线曲库`
-    : "Echo Music 离线曲库 - 免登录搜索和播放缓存音乐";
-  const description = selectedTrack
-    ? `${selectedTrack.songname}，歌手 ${selectedTrack.singer}，专辑 ${selectedTrack.albumname}。${selectedTrack.intro || "离线曲库详情与播放器页面。"}`
-    : "Echo Music 离线曲库，支持免登录搜索、浏览和播放已缓存到本地的歌曲、封面与简介。";
-  const canonical = selectedTrack
-    ? `${window.location.origin}/offline-library/${encodeURIComponent(selectedTrack.songmid)}`
-    : `${window.location.origin}/offline-library`;
-  const image = selectedTrack?.coverUrl
-    ? `${window.location.origin}${selectedTrack.coverUrl}`
-    : `${window.location.origin}/favicon.ico`;
-
-  document.title = title;
-
-  const setMeta = (selector: string, attr: "content" | "href", value: string) => {
-    const element = document.querySelector(selector);
-    if (element) element.setAttribute(attr, value);
-  };
-
-  setMeta('meta[name="description"]', "content", description);
-  setMeta('meta[property="og:title"]', "content", title);
-  setMeta('meta[property="og:description"]', "content", description);
-  setMeta('meta[property="og:url"]', "content", canonical);
-  setMeta('meta[property="og:image"]', "content", image);
-  setMeta('meta[name="twitter:title"]', "content", title);
-  setMeta('meta[name="twitter:description"]', "content", description);
-  setMeta('meta[name="twitter:image"]', "content", image);
-  setMeta('link[rel="canonical"]', "href", canonical);
-}
-
 export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: () => void }) {
+  const { requestPlay, showToast } = useStore();
   const [query, setQuery] = useState("");
   const [tracks, setTracks] = useState<OfflineTrack[]>([]);
   const [total, setTotal] = useState(0);
@@ -189,10 +175,6 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
 
-  useEffect(() => {
-    updateSeoMeta(selectedTrack);
-  }, [selectedTrack]);
-
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   const selectTrack = (track: OfflineTrack) => {
@@ -240,8 +222,9 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
       if (refreshed) {
         setSelectedTrack(refreshed);
       }
+      showToast("缓存已更新", "success");
     } catch (error) {
-      window.alert((error as Error).message || "重新缓存失败");
+      showToast(toFriendlyErrorMessage(error, "重新缓存失败"), "error");
     } finally {
       setBusy(null);
     }
@@ -268,8 +251,9 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
       closeTrackModal();
       await loadTracks();
       await loadStats();
+      showToast("已删除离线缓存", "success");
     } catch (error) {
-      window.alert((error as Error).message || "删除缓存失败");
+      showToast(toFriendlyErrorMessage(error, "删除缓存失败"), "error");
     } finally {
       setBusy(null);
     }
@@ -302,8 +286,9 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
       setSelectedSongmids([]);
       await loadTracks();
       await loadStats();
+      showToast("批量删除完成", "success");
     } catch (error) {
-      window.alert((error as Error).message || "批量删除缓存失败");
+      showToast(toFriendlyErrorMessage(error, "批量删除缓存失败"), "error");
     } finally {
       setBusy(null);
     }
@@ -327,8 +312,9 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
 
       await loadTracks();
       await loadStats();
+      showToast("曲库索引已刷新", "success");
     } catch (error) {
-      window.alert((error as Error).message || "刷新曲库失败");
+      showToast(toFriendlyErrorMessage(error, "刷新曲库失败"), "error");
     } finally {
       setBusy(null);
     }
@@ -345,8 +331,9 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
       });
       if (!res.ok) throw new Error("设置缓存上限失败");
       await loadStats();
+      showToast("缓存上限已更新", "success");
     } catch (error) {
-      window.alert((error as Error).message || "设置缓存上限失败");
+      showToast(toFriendlyErrorMessage(error, "设置缓存上限失败"), "error");
     }
   };
 
@@ -576,6 +563,17 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
         track={selectedTrack}
         busy={busy}
         onClose={closeTrackModal}
+        onPlay={() => {
+          if (!selectedTrack) return;
+          requestPlay({
+            songmid: selectedTrack.songmid,
+            songname: selectedTrack.songname,
+            singer: selectedTrack.singer,
+            albumname: selectedTrack.albumname,
+            playUrl: selectedTrack.audioUrl,
+          });
+          closeTrackModal();
+        }}
         onRecache={handleRecache}
         onDelete={handleDelete}
       />

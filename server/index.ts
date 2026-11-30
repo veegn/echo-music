@@ -2,7 +2,6 @@ import "./config.js";
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
 import { createServer } from "http";
-import fs from "fs";
 import path from "path";
 
 import { logError, logInfo } from "./logger.js";
@@ -15,70 +14,6 @@ const TAG = "Server";
 
 const app = express();
 const httpServer = createServer(app);
-
-function escapeHtml(value: string): string {
-    return value
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
-}
-
-function replaceMetaTag(html: string, selector: "name" | "property", key: string, value: string): string {
-    const escapedValue = escapeHtml(value);
-    const pattern = new RegExp(`(<meta\\s+${selector}="${key}"\\s+content=")([^"]*)(".*?>)`, "i");
-    return html.replace(pattern, `$1${escapedValue}$3`);
-}
-
-function replaceCanonical(html: string, href: string): string {
-    const escapedHref = escapeHtml(href);
-    return html.replace(/(<link\s+rel="canonical"\s+href=")([^"]*)(".*?>)/i, `$1${escapedHref}$3`);
-}
-
-function replaceTitle(html: string, title: string): string {
-    return html.replace(/<title>.*?<\/title>/i, `<title>${escapeHtml(title)}</title>`);
-}
-
-function buildAbsoluteUrl(req: express.Request, pathname: string): string {
-    const host = req.get("host") || `localhost:${process.env.PORT || 3000}`;
-    const protocol = req.protocol || "http";
-    return `${protocol}://${host}${pathname}`;
-}
-
-function renderSeoHtml(req: express.Request, baseHtml: string): string {
-    const pathname = req.path;
-    const songmidMatch = pathname.match(/^\/(?:share\/[^/]+\/)?offline-library\/([^/?#]+)/);
-    const track = songmidMatch
-        ? musicCacheService.getCachedTrack(decodeURIComponent(songmidMatch[1]))
-        : null;
-
-    const title = track
-        ? `${track.songname} - ${track.singer} | Echo Music`
-        : "Echo Music - 个人音乐播放器";
-
-    const description = track
-        ? `${track.songname}，歌手 ${track.singer}，专辑 ${track.albumname}。${track.intro || ""}`
-        : "Echo Music，QQ 音乐在线播放 + 离线曲库，支持 Podcast 订阅。";
-
-    const canonical = buildAbsoluteUrl(req, pathname);
-    const image = track?.coverUrl
-        ? buildAbsoluteUrl(req, track.coverUrl)
-        : buildAbsoluteUrl(req, "/favicon.ico");
-
-    let html = baseHtml;
-    html = replaceTitle(html, title);
-    html = replaceMetaTag(html, "name", "description", description);
-    html = replaceMetaTag(html, "property", "og:title", title);
-    html = replaceMetaTag(html, "property", "og:description", description);
-    html = replaceMetaTag(html, "property", "og:url", canonical);
-    html = replaceMetaTag(html, "property", "og:image", image);
-    html = replaceMetaTag(html, "name", "twitter:title", title);
-    html = replaceMetaTag(html, "name", "twitter:description", description);
-    html = replaceMetaTag(html, "name", "twitter:image", image);
-    html = replaceCanonical(html, canonical);
-    return html;
-}
 
 app.use(express.json());
 app.use("/api/qqmusic", createQQMusicRouter());
@@ -107,9 +42,8 @@ async function startServer(): Promise<void> {
     } else {
         app.use(express.static("dist"));
         const indexPath = path.join(process.cwd(), "dist", "index.html");
-        const baseHtml = fs.readFileSync(indexPath, "utf-8");
-        app.get(/^(?!\/api).*/, (req, res) => {
-            res.type("html").send(renderSeoHtml(req, baseHtml));
+        app.get(/^(?!\/api).*/, (_req, res) => {
+            res.sendFile(indexPath);
         });
         logInfo(TAG, "Serving static files from dist in production mode");
     }

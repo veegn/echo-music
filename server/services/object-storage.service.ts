@@ -168,6 +168,105 @@ export function isRangeNotSatisfiableS3Error(error: unknown): boolean {
     );
 }
 
+export class ObjectStorageError extends Error {
+    statusCode?: number;
+    code?: string;
+    rawMessage: string;
+
+    constructor(
+        message: string,
+        options: { statusCode?: number; code?: string; rawMessage?: string } = {},
+    ) {
+        super(message);
+        this.name = "ObjectStorageError";
+        this.statusCode = options.statusCode;
+        this.code = options.code;
+        this.rawMessage = options.rawMessage || message;
+    }
+}
+
+export function normalizeS3Error(error: unknown, operation = "S3 操作"): Error {
+    if (error instanceof ObjectStorageError) {
+        return error;
+    }
+
+    const err = error as {
+        name?: string;
+        Code?: string;
+        code?: string;
+        message?: string;
+        $metadata?: { httpStatusCode?: number };
+        $response?: { statusCode?: number };
+    } | undefined;
+
+    const rawMessage = String(err?.message || "");
+    const statusCode = err?.$metadata?.httpStatusCode ?? err?.$response?.statusCode;
+    const code = String(err?.Code || err?.code || "");
+    const lower = rawMessage.toLowerCase();
+
+    const isXmlOrDeserializationError =
+        lower.includes("@aws-sdk xml parse error") ||
+        lower.includes("deserialization error") ||
+        err?.name === "UnknownError" ||
+        code === "UnknownError";
+
+    if (isXmlOrDeserializationError || (statusCode !== undefined && statusCode >= 500)) {
+        const detail = statusCode ? `HTTP ${statusCode}` : "上游返回非预期响应";
+        logWarn(TAG, "Normalized S3 gateway/protocol error", {
+            operation,
+            statusCode: statusCode ?? null,
+            name: err?.name || null,
+            rawMessage: rawMessage.slice(0, 200),
+        });
+        return new ObjectStorageError(`对象存储服务暂时不可用（${detail}）`, {
+            statusCode,
+            code,
+            rawMessage,
+        });
+    }
+
+    if (["ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "ECONNRESET", "UND_ERR_CONNECT_TIMEOUT"].includes(code)) {
+        return new ObjectStorageError(`无法连接对象存储服务（${code}），请检查网络或端点配置`, {
+            statusCode,
+            code,
+            rawMessage,
+        });
+    }
+
+    if (
+        statusCode === 401 ||
+        statusCode === 403 ||
+        ["InvalidAccessKeyId", "SignatureDoesNotMatch", "AccessDenied"].includes(code)
+    ) {
+        return new ObjectStorageError("对象存储鉴权失败，请检查密钥与存储桶权限", {
+            statusCode,
+            code,
+            rawMessage,
+        });
+    }
+
+    return new ObjectStorageError(
+        statusCode ? `对象存储操作失败（${operation}，HTTP ${statusCode}）` : `对象存储操作失败（${operation}）`,
+        { statusCode, code, rawMessage },
+    );
+}
+
+export function toFriendlyS3ErrorMessage(error: unknown, fallback = "操作失败，请稍后重试"): string {
+    if (error instanceof ObjectStorageError) {
+        return error.message;
+    }
+    const raw = String((error as Error)?.message || "");
+    const lower = raw.toLowerCase();
+    if (
+        lower.includes("@aws-sdk") ||
+        lower.includes("deserialization error") ||
+        lower.includes("unknownerror")
+    ) {
+        return normalizeS3Error(error).message;
+    }
+    return raw || fallback;
+}
+
 function createConfiguredS3Client(cfg: ObjectStorageConfig): S3Client {
     const client = new S3Client({
         endpoint: cfg.endpoint,
@@ -189,7 +288,7 @@ function createConfiguredS3Client(cfg: ObjectStorageConfig): S3Client {
     // Proxies such as Cloudflare/Caddy in front of S3 gateways can alter or consume Range before origin verification,
     // causing `signed header range is not present` when `range` is part of SigV4 SignedHeaders.
     client.middlewareStack.addRelativeTo(
-        (next, context: Record<string, unknown>) => async (args: any) => {
+        (next: (args: any) => Promise<any>, context: Record<string, unknown>) => async (args: any) => {
             const headers = args.request?.headers;
             const savedRange = headers?.range ?? headers?.Range;
             if (savedRange) {
@@ -203,7 +302,7 @@ function createConfiguredS3Client(cfg: ObjectStorageConfig): S3Client {
     );
 
     client.middlewareStack.addRelativeTo(
-        (next, context: Record<string, unknown>) => async (args: any) => {
+        (next: (args: any) => Promise<any>, context: Record<string, unknown>) => async (args: any) => {
             const headers = args.request?.headers;
             const savedRange = context.__echoSavedRange;
             if (typeof savedRange === "string" && headers) {
@@ -279,11 +378,15 @@ export async function ensureBucketExists(bucketOverride?: string): Promise<void>
         bucketVerifiedSignature = signature;
     } catch (error) {
         if (!isNotFoundS3Error(error)) {
-            throw error;
+            throw normalizeS3Error(error, "检查存储桶");
         }
-        await client.send(new CreateBucketCommand({ Bucket: bucket }));
-        bucketVerifiedSignature = signature;
-        logInfo(TAG, "Created S3 bucket", { bucket, endpoint: cfg.endpoint });
+        try {
+            await client.send(new CreateBucketCommand({ Bucket: bucket }));
+            bucketVerifiedSignature = signature;
+            logInfo(TAG, "Created S3 bucket", { bucket, endpoint: cfg.endpoint });
+        } catch (createError) {
+            throw normalizeS3Error(createError, "创建存储桶");
+        }
     }
 }
 
@@ -306,26 +409,30 @@ export async function headObject(key: string, bucketOverride?: string): Promise<
         // Some CDN/proxy layers (e.g. Cloudflare caching rules on .mp3/.jpg) rewrite missing HEAD requests into 403.
         // Fall back to exact-key lookup via ListObjectsV2 before treating it as missing.
         if ((error as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode === 403) {
-            const listRes = await client.send(
-                new ListObjectsV2Command({
-                    Bucket: bucket,
-                    Prefix: key,
-                    MaxKeys: 10,
-                }),
-            );
-            const exact = (listRes.Contents || []).find((item) => item.Key === key);
-            if (!exact) {
-                return null;
+            try {
+                const listRes = await client.send(
+                    new ListObjectsV2Command({
+                        Bucket: bucket,
+                        Prefix: key,
+                        MaxKeys: 10,
+                    }),
+                );
+                const exact = (listRes.Contents || []).find((item: { Key?: string }) => item.Key === key);
+                if (!exact) {
+                    return null;
+                }
+                return {
+                    exists: true,
+                    contentLength: Number(exact.Size || 0),
+                    contentType: getMimeType(key),
+                    etag: exact.ETag,
+                    lastModified: exact.LastModified,
+                };
+            } catch (listError) {
+                throw normalizeS3Error(listError, "查询对象元数据");
             }
-            return {
-                exists: true,
-                contentLength: Number(exact.Size || 0),
-                contentType: getMimeType(key),
-                etag: exact.ETag,
-                lastModified: exact.LastModified,
-            };
         }
-        throw error;
+        throw normalizeS3Error(error, "查询对象元数据");
     }
 }
 
@@ -343,14 +450,18 @@ export async function putBuffer(
     const { client, cfg } = getS3Client();
     const bucket = bucketOverride || cfg.bucket;
     await ensureBucketExists(bucket);
-    await client.send(
-        new PutObjectCommand({
-            Bucket: bucket,
-            Key: key,
-            Body: body,
-            ContentType: contentType,
-        }),
-    );
+    try {
+        await client.send(
+            new PutObjectCommand({
+                Bucket: bucket,
+                Key: key,
+                Body: body,
+                ContentType: contentType,
+            }),
+        );
+    } catch (error) {
+        throw normalizeS3Error(error, "上传对象");
+    }
     return body.length;
 }
 
@@ -446,7 +557,7 @@ export async function putFile(
                 message: (abortError as Error)?.message,
             });
         }
-        throw error;
+        throw normalizeS3Error(error, "分片上传对象");
     } finally {
         await fileHandle.close();
     }
@@ -493,7 +604,10 @@ export async function getObjectStream(
         if (isNotFoundS3Error(error)) {
             return null;
         }
-        throw error;
+        if (isRangeNotSatisfiableS3Error(error)) {
+            throw error;
+        }
+        throw normalizeS3Error(error, "读取对象");
     }
 }
 
@@ -532,7 +646,7 @@ export async function deleteObject(key: string, bucketOverride?: string): Promis
         );
     } catch (error) {
         if (!isNotFoundS3Error(error)) {
-            throw error;
+            throw normalizeS3Error(error, "删除对象");
         }
     }
 }
@@ -543,25 +657,29 @@ export async function listObjects(prefix = "", bucketOverride?: string): Promise
     const objects: S3ListedObject[] = [];
     let continuationToken: string | undefined;
 
-    do {
-        const res = await client.send(
-            new ListObjectsV2Command({
-                Bucket: bucket,
-                Prefix: prefix || undefined,
-                ContinuationToken: continuationToken,
-            }),
-        );
-        for (const item of res.Contents || []) {
-            if (!item.Key) continue;
-            objects.push({
-                key: item.Key,
-                size: Number(item.Size || 0),
-                etag: item.ETag,
-                lastModified: item.LastModified,
-            });
-        }
-        continuationToken = res.IsTruncated ? res.NextContinuationToken : undefined;
-    } while (continuationToken);
+    try {
+        do {
+            const res = await client.send(
+                new ListObjectsV2Command({
+                    Bucket: bucket,
+                    Prefix: prefix || undefined,
+                    ContinuationToken: continuationToken,
+                }),
+            );
+            for (const item of res.Contents || []) {
+                if (!item.Key) continue;
+                objects.push({
+                    key: item.Key,
+                    size: Number(item.Size || 0),
+                    etag: item.ETag,
+                    lastModified: item.LastModified,
+                });
+            }
+            continuationToken = res.IsTruncated ? res.NextContinuationToken : undefined;
+        } while (continuationToken);
+    } catch (error) {
+        throw normalizeS3Error(error, "列举对象");
+    }
 
     return objects;
 }
