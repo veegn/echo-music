@@ -127,7 +127,10 @@ export function getMimeType(filePathOrExt: string): string {
         case ".wav":
             return "audio/wav";
         case ".ogg":
+        case ".opus":
             return "audio/ogg";
+        case ".webm":
+            return "audio/webm";
         case ".jpg":
         case ".jpeg":
             return "image/jpeg";

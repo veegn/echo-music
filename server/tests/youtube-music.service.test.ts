@@ -1,0 +1,270 @@
+import { describe, it, after, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import fs from "fs";
+import os from "os";
+import path from "path";
+
+const isolatedStorageDir = fs.mkdtempSync(path.join(os.tmpdir(), "echo-yt-auth-test-"));
+process.env.ECHO_MUSIC_STORAGE_DIR = isolatedStorageDir;
+
+import {
+    clearYouTubeCookies,
+    getYouTubeAuthStatus,
+    normalizeYouTubeCookiesInput,
+    parseDurationText,
+    parseYtmSearchResponse,
+    pickBestYouTubeCandidate,
+    resolveYouTubeAudio,
+    saveYouTubeCookies,
+    scoreYouTubeCandidate,
+    setYouTubeMusicTestOverrides,
+    testYouTubeAuthConnection,
+} from "../services/youtube-music.service.js";
+
+describe("youtube-music.service", () => {
+    after(() => {
+        fs.rmSync(isolatedStorageDir, { recursive: true, force: true });
+    });
+
+    afterEach(() => {
+        setYouTubeMusicTestOverrides(null);
+        clearYouTubeCookies();
+    });
+
+    it("parses duration strings and YouTube Music InnerTube search payloads", () => {
+        assert.equal(parseDurationText("4:30"), 270);
+        assert.equal(parseDurationText("1:02:05"), 3725);
+        assert.equal(parseDurationText("invalid"), 0);
+
+        const candidates = parseYtmSearchResponse({
+            contents: {
+                tabbedSearchResultsRenderer: {
+                    tabs: [
+                        {
+                            tabRenderer: {
+                                content: {
+                                    sectionListRenderer: {
+                                        contents: [
+                                            {
+                                                musicShelfRenderer: {
+                                                    contents: [
+                                                        {
+                                                            musicResponsiveListItemRenderer: {
+                                                                playlistItemData: { videoId: "SJKoWAd5ySo" },
+                                                                flexColumns: [
+                                                                    {
+                                                                        musicResponsiveListItemFlexColumnRenderer: {
+                                                                            text: { runs: [{ text: "晴天" }] },
+                                                                        },
+                                                                    },
+                                                                    {
+                                                                        musicResponsiveListItemFlexColumnRenderer: {
+                                                                            text: {
+                                                                                runs: [
+                                                                                    { text: "周杰倫" },
+                                                                                    { text: " • " },
+                                                                                    { text: "葉惠美" },
+                                                                                    { text: " • " },
+                                                                                    { text: "4:30" },
+                                                                                ],
+                                                                            },
+                                                                        },
+                                                                    },
+                                                                ],
+                                                            },
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                        ],
+                                    },
+                                },
+                            },
+                        },
+                    ],
+                },
+            },
+        });
+
+        assert.equal(candidates.length, 1);
+        assert.equal(candidates[0].videoId, "SJKoWAd5ySo");
+        assert.equal(candidates[0].title, "晴天");
+        assert.equal(candidates[0].artists, "周杰倫");
+        assert.equal(candidates[0].album, "葉惠美");
+        assert.equal(candidates[0].durationSec, 270);
+        assert.equal(candidates[0].isYtmSong, true);
+    });
+
+    it("scores and picks official audio over covers or mismatched durations", () => {
+        const target = {
+            songmid: "qq-qingtian",
+            songname: "晴天",
+            singer: "周杰伦",
+            interval: 269,
+        };
+
+        const best = pickBestYouTubeCandidate(target, [
+            {
+                videoId: "bad-cover",
+                title: "晴天 Cover 翻唱版",
+                artists: "Random Singer",
+                durationSec: 270,
+                isYtmSong: false,
+                rankIndex: 0,
+            },
+            {
+                videoId: "bad-loop",
+                title: "晴天 1 hour loop",
+                artists: "Loop Channel",
+                durationSec: 3600,
+                isYtmSong: false,
+                rankIndex: 1,
+            },
+            {
+                videoId: "good-topic",
+                title: "晴天",
+                artists: "周杰倫",
+                channel: "Jay Chou - Topic",
+                durationSec: 270,
+                isYtmSong: true,
+                rankIndex: 2,
+            },
+        ]);
+
+        assert.equal(best?.videoId, "good-topic");
+        assert.ok(scoreYouTubeCandidate(target, best!) > 60);
+    });
+
+    it("deduplicates concurrent resolutions and caches resolved streams", async () => {
+        let extractCalls = 0;
+        setYouTubeMusicTestOverrides({
+            config: { enabled: true, preferYtmSearch: true },
+            searchInnerTube: async () => [
+                {
+                    videoId: "yt-vid-1",
+                    title: "Test Track",
+                    artists: "Test Artist",
+                    durationSec: 180,
+                    isYtmSong: true,
+                    rankIndex: 0,
+                },
+            ],
+            execYtDlp: async () => {
+                extractCalls += 1;
+                await new Promise((r) => setTimeout(r, 20));
+                return JSON.stringify({
+                    id: "yt-vid-1",
+                    title: "Test Track",
+                    artist: "Test Artist",
+                    duration: 180,
+                    ext: "m4a",
+                    url: "https://example.googlevideo.com/videoplayback?id=1",
+                    http_headers: { "User-Agent": "TestUA" },
+                });
+            },
+        });
+
+        const [first, second] = await Promise.all([
+            resolveYouTubeAudio({ songmid: "yt-song-1", songname: "Test Track", singer: "Test Artist", interval: 180 }),
+            resolveYouTubeAudio({ songmid: "yt-song-1", songname: "Test Track", singer: "Test Artist", interval: 180 }),
+        ]);
+
+        assert.equal(first.ok, true);
+        assert.equal(second.ok, true);
+        assert.equal(extractCalls, 1);
+
+        const cachedHit = await resolveYouTubeAudio({
+            songmid: "yt-song-1",
+            songname: "Test Track",
+            singer: "Test Artist",
+            interval: 180,
+        });
+        assert.equal(cachedHit.ok, true);
+        if (cachedHit.ok) {
+            assert.equal(cachedHit.cached, true);
+            assert.equal(cachedHit.audio.ext, "m4a");
+            assert.equal(cachedHit.audio.mimeType, "audio/mp4");
+        }
+        assert.equal(extractCalls, 1);
+    });
+
+    it("falls back to yt-dlp search when InnerTube fails and classifies anti-bot errors", async () => {
+        const seenArgs: string[][] = [];
+        setYouTubeMusicTestOverrides({
+            config: { enabled: true, preferYtmSearch: true },
+            searchInnerTube: async () => {
+                throw new Error("InnerTube temporarily unavailable");
+            },
+            execYtDlp: async (args) => {
+                seenArgs.push(args);
+                if (args.includes("--flat-playlist")) {
+                    return JSON.stringify({
+                        entries: [
+                            {
+                                id: "yt-vid-2",
+                                title: "Fallback Song",
+                                uploader: "Fallback Artist - Topic",
+                                duration: 200,
+                            },
+                        ],
+                    });
+                }
+                const err: any = new Error("Command failed");
+                err.stderr = "ERROR: [youtube] yt-vid-2: Sign in to confirm you're not a bot.";
+                throw err;
+            },
+        });
+
+        const result = await resolveYouTubeAudio({
+            songmid: "yt-song-bot",
+            songname: "Fallback Song",
+            singer: "Fallback Artist",
+            interval: 200,
+        });
+
+        assert.equal(seenArgs.length, 2);
+        assert.equal(result.ok, false);
+        if (!result.ok) {
+            assert.equal(result.reason, "bot_check");
+        }
+    });
+
+    it("normalizes, saves, tests, and clears YouTube cookies without leaking plaintext", async () => {
+        const missingSession = normalizeYouTubeCookiesInput("PREF=tz=Asia.Shanghai");
+        assert.equal(missingSession.ok, false);
+
+        const rawHeader = "SID=demo_sid_123; __Secure-1PSID=demo_psid_456; PREF=f4=4000000";
+        const saved = saveYouTubeCookies(rawHeader);
+        assert.equal(saved.ok, true);
+        if (saved.ok) {
+            assert.equal(saved.status.configured, true);
+            assert.equal(saved.status.source, "settings");
+            assert.equal(saved.status.cookieCount, 3);
+            assert.equal(saved.status.hasSessionCookies, true);
+        }
+
+        let passedCookiesFile = "";
+        setYouTubeMusicTestOverrides({
+            config: { enabled: true },
+            execYtDlp: async (args) => {
+                const idx = args.indexOf("--cookies");
+                passedCookiesFile = idx >= 0 ? args[idx + 1] : "";
+                return JSON.stringify({
+                    id: "dQw4w9WgXcQ",
+                    title: "Rick Astley",
+                    duration: 213,
+                    ext: "m4a",
+                    url: "https://example.googlevideo.com/probe",
+                });
+            },
+        });
+
+        const testRes = await testYouTubeAuthConnection();
+        assert.equal(testRes.ok, true);
+        assert.ok(passedCookiesFile.endsWith("youtube-cookies.txt"));
+
+        const cleared = clearYouTubeCookies();
+        assert.equal(cleared.configured, false);
+        assert.equal(getYouTubeAuthStatus().configured, false);
+    });
+});

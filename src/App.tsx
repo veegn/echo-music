@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Music, Library, X, Settings, Radio } from 'lucide-react';
 import { useStore } from './store';
@@ -6,6 +6,8 @@ import Player from './components/Player';
 import MusicPanel from './components/MusicPanel';
 import OfflineLibrary from './components/OfflineLibrary';
 import CookieDialog from './components/dialogs/CookieDialog';
+import YouTubeAuthDialog, { type YouTubeAuthStatus } from './components/dialogs/YouTubeAuthDialog';
+import AudioSourceSettings from './components/AudioSourceSettings';
 import { extractQQMusicUin } from './utils/qqMusicCookie';
 
 type Tab = 'player' | 'library' | 'panel';
@@ -14,8 +16,28 @@ export default function App() {
   const { cookie } = useStore();
   const [tab, setTab] = useState<Tab>('player');
   const [showCookie, setShowCookie] = useState(false);
+  const [showYouTubeAuth, setShowYouTubeAuth] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [ytAuthStatus, setYtAuthStatus] = useState<YouTubeAuthStatus | null>(null);
   const authorizedQQ = useMemo(() => extractQQMusicUin(cookie), [cookie]);
+
+  useEffect(() => {
+    if (!showSettings) return;
+    fetch('/api/player/youtube/auth')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.success) {
+          setYtAuthStatus({
+            configured: Boolean(data.configured),
+            source: data.source || 'none',
+            cookieCount: Number(data.cookieCount || 0),
+            hasSessionCookies: Boolean(data.hasSessionCookies),
+            updatedAt: data.updatedAt || null,
+          });
+        }
+      })
+      .catch(() => {});
+  }, [showSettings]);
 
   // MD3 ripple effect helper
   const handleRipple = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -44,31 +66,24 @@ export default function App() {
     <div className="h-dvh flex flex-col lg:flex-row bg-md-surface text-md-on-surface overflow-hidden font-sans select-none relative">
       {/* ============ BACKGROUND GRADIENT MESH ============ */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
-        <motion.div
-          animate={{
-            x: [0, 60, -40, 0],
-            y: [0, -80, 40, 0],
-            scale: [1, 1.1, 0.95, 1],
-          }}
-          transition={{ duration: 25, repeat: Infinity, ease: 'easeInOut' }}
-          className="absolute -top-[20%] -left-[10%] w-[50%] h-[50%] bg-emerald-500/5 rounded-full filter blur-[120px]"
+        <div
+          className="absolute -top-[20%] -left-[10%] w-[55%] h-[55%] rounded-full"
+          style={{ background: 'radial-gradient(circle, rgba(16, 185, 129, 0.09) 0%, transparent 70%)' }}
         />
-        <motion.div
-          animate={{
-            x: [0, -80, 60, 0],
-            y: [0, 60, -80, 0],
-            scale: [1, 0.95, 1.15, 1],
-          }}
-          transition={{ duration: 30, repeat: Infinity, ease: 'easeInOut' }}
-          className="absolute -bottom-[20%] -right-[10%] w-[50%] h-[50%] bg-indigo-500/5 rounded-full filter blur-[120px]"
+        <div
+          className="absolute -bottom-[20%] -right-[10%] w-[55%] h-[55%] rounded-full"
+          style={{ background: 'radial-gradient(circle, rgba(99, 102, 241, 0.09) 0%, transparent 70%)' }}
         />
       </div>
 
       {/* ============ MD3 DESKTOP NAVIGATION RAIL ============ */}
       <aside className="hidden lg:flex flex-col w-[80px] shrink-0 bg-md-surface-container/30 border-r border-white/5 py-4 items-center gap-2 z-20 backdrop-blur-xl">
         <div className="w-12 h-12 flex items-center justify-center mb-4">
-          <div className="w-10 h-10 rounded-xl bg-md-primary flex items-center justify-center text-md-on-primary font-black text-xl tracking-tighter shadow-lg shadow-md-primary/20">
-            E
+          <div
+            title="Echo Music"
+            className="w-10 h-10 rounded-xl bg-md-primary flex items-center justify-center text-md-on-primary shadow-lg shadow-md-primary/20"
+          >
+            <Music className="w-5 h-5" strokeWidth={2.4} aria-label="Echo Music" />
           </div>
         </div>
 
@@ -115,7 +130,7 @@ export default function App() {
       </aside>
 
       {/* ============ MAIN CONTENT ============ */}
-      <main className="flex-1 flex flex-col min-h-0 relative bg-md-surface-container-lowest/70 lg:rounded-l-[2rem] lg:my-2 lg:mr-2 lg:overflow-hidden lg:border lg:border-white/5 lg:shadow-[0_24px_60px_-15px_rgba(0,0,0,0.8)] z-10 transition-all duration-300 backdrop-blur-3xl">
+      <main className="flex-1 flex flex-col min-h-0 relative bg-md-surface-container-lowest/90 lg:rounded-l-[2rem] lg:my-2 lg:mr-2 lg:overflow-hidden lg:border lg:border-white/5 lg:shadow-[0_24px_60px_-15px_rgba(0,0,0,0.8)] z-10 transition-colors duration-300">
         <Player activeTab={tab} setActiveTab={setTab} />
 
         <AnimatePresence mode="wait">
@@ -219,6 +234,32 @@ export default function App() {
                     {cookie ? '更换 Cookie' : '绑定 QQ 音乐 Cookie'}
                   </button>
                 </div>
+
+                {/* YouTube Music Auth */}
+                <div className="rounded-[20px] bg-md-surface border border-md-outline-variant/20 p-5 shadow-sm">
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="font-medium tracking-tight">YouTube Music 授权</span>
+                    <span className={`text-xs px-3 py-1 rounded-full font-medium ${ytAuthStatus?.configured ? 'bg-md-primary-container text-md-on-primary-container' : 'bg-md-surface-container-highest text-md-on-surface-variant'}`}>
+                      {ytAuthStatus?.configured
+                        ? (ytAuthStatus.source === 'env' ? '环境变量已配置' : '已绑定')
+                        : '未绑定 (匿名)'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-md-on-surface-variant mb-4 leading-relaxed">
+                    {ytAuthStatus?.configured
+                      ? `已加载 ${ytAuthStatus.cookieCount} 条 Cookie，用于解除机房 IP 人机验证与风控拦截。`
+                      : '若播放 YouTube 音源时遇到人机验证拦截，可在此粘贴登录态 Cookie 纯文本。'}
+                  </p>
+                  <button
+                    onClick={() => { setShowYouTubeAuth(true); setShowSettings(false); }}
+                    className="w-full py-3 rounded-full bg-md-secondary-container hover:bg-md-secondary-container/80 text-md-on-secondary-container font-medium text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    {ytAuthStatus?.configured ? '管理 / 测试 YouTube 授权' : '绑定 YouTube Cookie'}
+                  </button>
+                </div>
+
+                {/* Audio Source Priority */}
+                <AudioSourceSettings isOpen={showSettings} />
               </div>
             </motion.div>
           </>
@@ -226,6 +267,12 @@ export default function App() {
       </AnimatePresence>
 
       <CookieDialog isOpen={showCookie} onClose={() => setShowCookie(false)} />
+      <YouTubeAuthDialog
+        isOpen={showYouTubeAuth}
+        onClose={() => setShowYouTubeAuth(false)}
+        authStatus={ytAuthStatus}
+        onUpdated={(status) => setYtAuthStatus(status)}
+      />
     </div>
   );
 }

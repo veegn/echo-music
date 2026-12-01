@@ -1,13 +1,21 @@
 import { logError, logInfo, logWarn } from "../logger.js";
-import { RoomPlaybackSong, Song } from "../types.js";
+import {
+    PublicQueuedSong,
+    RoomMode,
+    RoomPlaybackSong,
+    RoomPlaybackStatus,
+    Song,
+} from "../types.js";
+import * as audioSourceRegistry from "./audio-source-registry.service.js";
+import type { CachePlaybackOptions } from "./audio-source.shared.js";
 import * as musicCacheService from "./music-cache.service.js";
-import * as qqMusicService from "./qqmusic.service.js";
 
 const TAG = "PlaybackService";
 const SESSION_IDLE_TTL_MS = 12 * 60 * 60 * 1000;
 const SESSION_PRUNE_INTERVAL_MS = 10 * 60 * 1000;
 const PRESENCE_TTL_MS = 30 * 1000;
 const SAFE_ROOM_ID_RE = /^[a-zA-Z0-9._-]{1,64}$/;
+const MAX_ROOM_QUEUE_SIZE = 100;
 
 interface PlaybackSession {
     currentSong: RoomPlaybackSong | null;
@@ -28,14 +36,39 @@ export interface PresenceStats {
     previewing: number;
 }
 
+interface InternalQueuedSong extends PublicQueuedSong {
+    cookie?: string | null;
+}
+
 interface PlaybackRoom {
     roomId: string;
+    hostClientId: string;
+    mode: RoomMode;
     currentSong: RoomPlaybackSong | null;
     ownerClientId: string;
+    status: RoomPlaybackStatus;
+    anchorPositionSec: number;
+    anchorServerTimeMs: number;
+    playbackRate: number;
+    trackSeq: number;
     seq: number;
-    listeners: Set<RoomEventListener>;
+    queue: InternalQueuedSong[];
+    listeners: Map<RoomEventListener, string>;
     presence: Map<string, ClientPresence>;
     lastAccessedAt: number;
+}
+
+export interface RoomSnapshot {
+    roomId: string;
+    hostClientId: string;
+    isHost: boolean;
+    mode: RoomMode;
+    status: RoomPlaybackStatus;
+    anchorPositionSec: number;
+    anchorServerTimeMs: number;
+    playbackRate: number;
+    seq: number;
+    queue: PublicQueuedSong[];
 }
 
 const DEFAULT_CLIENT_ID = "default";
@@ -43,9 +76,11 @@ const sessions = new Map<string, PlaybackSession>();
 const rooms = new Map<string, PlaybackRoom>();
 let lastSessionPruneAt = 0;
 
+export type { CachePlaybackOptions };
+
 export type ResolvePlaybackResult =
-    | { ok: true; playUrl: string }
-    | { ok: false; reason: "superseded" | "failed"; message?: string };
+    | { ok: true; playUrl: string; cacheOptions?: CachePlaybackOptions }
+    | { ok: false; reason: "superseded" | "failed" | "forbidden"; message?: string };
 
 export function normalizeRoomId(raw?: unknown): string {
     const value = typeof raw === "string" ? raw.trim() : "";
@@ -95,10 +130,18 @@ function getRoom(roomId: string, createIfMissing = false): PlaybackRoom | null {
     if (!room && createIfMissing) {
         room = {
             roomId: normalized,
+            hostClientId: "",
+            mode: "collaborative",
             currentSong: null,
             ownerClientId: "",
+            status: "playing",
+            anchorPositionSec: 0,
+            anchorServerTimeMs: Date.now(),
+            playbackRate: 1,
+            trackSeq: 0,
             seq: 0,
-            listeners: new Set(),
+            queue: [],
+            listeners: new Map(),
             presence: new Map(),
             lastAccessedAt: Date.now(),
         };
@@ -110,6 +153,47 @@ function getRoom(roomId: string, createIfMissing = false): PlaybackRoom | null {
     return room ?? null;
 }
 
+function ensureRoomHost(room: PlaybackRoom, candidateClientId?: string): boolean {
+    const cleanCandidate = candidateClientId || "";
+    if (room.hostClientId) {
+        const hasHostPresence = room.presence.has(room.hostClientId);
+        const hasHostListener = Array.from(room.listeners.values()).includes(room.hostClientId);
+        if (hasHostPresence || hasHostListener || room.presence.size === 0) {
+            return false;
+        }
+    }
+
+    const nextFromPresence = Array.from(room.presence.keys()).find(Boolean);
+    const nextFromListeners = Array.from(room.listeners.values()).find(Boolean);
+    const nextHost = nextFromPresence || nextFromListeners || cleanCandidate;
+    if (!nextHost || nextHost === room.hostClientId) {
+        return false;
+    }
+    room.hostClientId = nextHost;
+    return true;
+}
+
+function toPublicQueue(queue: InternalQueuedSong[]): PublicQueuedSong[] {
+    return queue.map(({ cookie: _cookie, ...rest }) => rest);
+}
+
+export function getRoomSnapshot(roomId: string, clientId = DEFAULT_CLIENT_ID): RoomSnapshot | null {
+    const room = getRoom(roomId);
+    if (!room) return null;
+    return {
+        roomId: room.roomId,
+        hostClientId: room.hostClientId,
+        isHost: Boolean(room.hostClientId && room.hostClientId === (clientId || DEFAULT_CLIENT_ID)),
+        mode: room.mode,
+        status: room.status,
+        anchorPositionSec: room.anchorPositionSec,
+        anchorServerTimeMs: room.anchorServerTimeMs,
+        playbackRate: room.playbackRate,
+        seq: room.seq,
+        queue: toPublicQueue(room.queue),
+    };
+}
+
 export function getCurrentSong(clientId = DEFAULT_CLIENT_ID): RoomPlaybackSong | null {
     return getSession(clientId).currentSong;
 }
@@ -117,7 +201,7 @@ export function getCurrentSong(clientId = DEFAULT_CLIENT_ID): RoomPlaybackSong |
 function emitRoomEvent(roomId: string): void {
     const room = getRoom(roomId);
     if (!room) return;
-    for (const listener of room.listeners) {
+    for (const listener of room.listeners.keys()) {
         try {
             listener();
         } catch (error) {
@@ -126,15 +210,32 @@ function emitRoomEvent(roomId: string): void {
     }
 }
 
-export function subscribeRoomEvents(roomId: string, listener: RoomEventListener): () => void {
+export function subscribeRoomEvents(
+    roomId: string,
+    listener: RoomEventListener,
+    clientId = DEFAULT_CLIENT_ID,
+): () => void {
     const room = getRoom(roomId, true);
     if (!room) {
         return () => {};
     }
-    room.listeners.add(listener);
+    const cleanClientId = clientId || DEFAULT_CLIENT_ID;
+    room.listeners.set(listener, cleanClientId);
+    if (!room.hostClientId) {
+        room.hostClientId = cleanClientId;
+    }
     return () => {
         room.listeners.delete(listener);
         room.lastAccessedAt = Date.now();
+        const stillListeningOnOtherTab = Array.from(room.listeners.values()).includes(cleanClientId);
+        if (!stillListeningOnOtherTab && room.presence.has(cleanClientId)) {
+            room.presence.delete(cleanClientId);
+            if (room.hostClientId === cleanClientId) {
+                room.hostClientId = "";
+                ensureRoomHost(room);
+            }
+            emitRoomEvent(room.roomId);
+        }
     };
 }
 
@@ -156,6 +257,10 @@ function prunePresence(room: PlaybackRoom): boolean {
             changed = true;
         }
     }
+    if (changed && room.hostClientId && !room.presence.has(room.hostClientId)) {
+        room.hostClientId = "";
+        ensureRoomHost(room);
+    }
     return changed;
 }
 
@@ -168,15 +273,19 @@ export function updateClientPresence(
     if (!room) {
         return { online: 0, listening: 0, previewing: 0 };
     }
+    const cleanClientId = clientId || DEFAULT_CLIENT_ID;
     const before = computePresenceStats(room);
+    const prevHost = room.hostClientId;
     prunePresence(room);
-    room.presence.set(clientId || DEFAULT_CLIENT_ID, {
+    room.presence.set(cleanClientId, {
         lastSeenAt: Date.now(),
         listening: Boolean(state.listening),
         previewOnly: Boolean(state.previewOnly),
     });
+    ensureRoomHost(room, cleanClientId);
     const after = computePresenceStats(room);
     if (
+        prevHost !== room.hostClientId ||
         before.online !== after.online ||
         before.listening !== after.listening ||
         before.previewing !== after.previewing
@@ -199,29 +308,263 @@ export function getPresenceStats(roomId = ""): PresenceStats {
     return stats;
 }
 
+export function leaveRoom(clientId = DEFAULT_CLIENT_ID, roomId = ""): void {
+    const room = getRoom(roomId);
+    if (!room) return;
+    const cleanClientId = clientId || DEFAULT_CLIENT_ID;
+    const hadPresence = room.presence.delete(cleanClientId);
+    let hostChanged = false;
+    if (room.hostClientId === cleanClientId) {
+        room.hostClientId = "";
+        ensureRoomHost(room);
+        hostChanged = true;
+    }
+    if (hadPresence || hostChanged) {
+        emitRoomEvent(room.roomId);
+    }
+}
+
 export function getRoomCurrentSong(roomId = ""): RoomPlaybackSong | null {
     return getRoom(roomId)?.currentSong ?? null;
 }
 
-function publishRoomCurrentSong(roomId: string, clientId: string, song: RoomPlaybackSong): void {
+function publishRoomCurrentSong(
+    roomId: string,
+    clientId: string,
+    song: RoomPlaybackSong,
+    options: { initialPositionSec?: number; status?: RoomPlaybackStatus } = {},
+): void {
     const room = getRoom(roomId, true);
     if (!room) return;
-    room.seq += 1;
+    const cleanClientId = clientId || DEFAULT_CLIENT_ID;
+    const position = Math.max(0, Number(options.initialPositionSec) || 0);
+    const status: RoomPlaybackStatus = options.status === "paused" ? "paused" : "playing";
     const now = Date.now();
-    song.roomSeq = room.seq;
-    song.roomStartedAt = now;
+
+    room.trackSeq += 1;
+    room.seq += 1;
+    song.roomSeq = room.trackSeq;
+    song.roomStartedAt = status === "playing" ? now - Math.round(position * 1000) : now;
     room.currentSong = { ...song };
-    room.ownerClientId = clientId || DEFAULT_CLIENT_ID;
+    room.ownerClientId = cleanClientId;
+    if (!room.hostClientId) {
+        room.hostClientId = cleanClientId;
+    }
+    room.status = status;
+    room.anchorPositionSec = position;
+    room.anchorServerTimeMs = now;
+    room.playbackRate = 1;
     emitRoomEvent(room.roomId);
+}
+
+export function syncRoomPlayback(
+    clientId: string,
+    roomId: string,
+    action: "pause" | "resume" | "seek",
+    positionSec = 0,
+): { ok: true; room: RoomSnapshot } | { ok: false; status: number; message: string } {
+    const room = getRoom(roomId);
+    if (!room || !room.currentSong) {
+        return { ok: false, status: 404, message: "房间暂无正在播放的歌曲" };
+    }
+    const cleanClientId = clientId || DEFAULT_CLIENT_ID;
+    if (room.hostClientId && room.hostClientId !== cleanClientId) {
+        return { ok: false, status: 403, message: "仅房主可以控制房间播放进度与暂停" };
+    }
+
+    const clampedPos = Math.max(0, Number.isFinite(positionSec) ? positionSec : 0);
+    const now = Date.now();
+    if (action === "pause") {
+        room.status = "paused";
+    } else if (action === "resume") {
+        room.status = "playing";
+    }
+    room.anchorPositionSec = clampedPos;
+    room.anchorServerTimeMs = now;
+    room.playbackRate = 1;
+    room.seq += 1;
+    if (room.currentSong) {
+        room.currentSong.roomStartedAt =
+            room.status === "playing" ? now - Math.round(clampedPos * 1000) : now;
+    }
+    emitRoomEvent(room.roomId);
+    return { ok: true, room: getRoomSnapshot(room.roomId, cleanClientId)! };
+}
+
+export function setRoomMode(
+    clientId: string,
+    roomId: string,
+    mode: RoomMode,
+): { ok: true; room: RoomSnapshot } | { ok: false; status: number; message: string } {
+    const room = getRoom(roomId, true);
+    if (!room) {
+        return { ok: false, status: 400, message: "无效的房间号" };
+    }
+    const cleanClientId = clientId || DEFAULT_CLIENT_ID;
+    if (!room.hostClientId) {
+        room.hostClientId = cleanClientId;
+    }
+    if (room.hostClientId !== cleanClientId) {
+        return { ok: false, status: 403, message: "仅房主可以切换房间点歌模式" };
+    }
+    room.mode = mode === "host-only" ? "host-only" : "collaborative";
+    emitRoomEvent(room.roomId);
+    return { ok: true, room: getRoomSnapshot(room.roomId, cleanClientId)! };
+}
+
+export function takeoverRoomHost(
+    clientId: string,
+    roomId: string,
+): { ok: true; room: RoomSnapshot } | { ok: false; status: number; message: string } {
+    const room = getRoom(roomId, true);
+    if (!room) {
+        return { ok: false, status: 400, message: "无效的房间号" };
+    }
+    const cleanClientId = clientId || DEFAULT_CLIENT_ID;
+    room.hostClientId = cleanClientId;
+    if (room.currentSong) {
+        room.ownerClientId = cleanClientId;
+    }
+    emitRoomEvent(room.roomId);
+    return { ok: true, room: getRoomSnapshot(room.roomId, cleanClientId)! };
+}
+
+export function enqueueRoomSong(
+    clientId: string,
+    roomId: string,
+    rawSong: any,
+    options: { playNext?: boolean; cookie?: string | null } = {},
+):
+    | { ok: true; startedImmediately: boolean; positionInQueue: number; room: RoomSnapshot }
+    | { ok: false; status: number; message: string } {
+    const room = getRoom(roomId, true);
+    if (!room) {
+        return { ok: false, status: 400, message: "无效的房间号" };
+    }
+    const cleanClientId = clientId || DEFAULT_CLIENT_ID;
+    if (!room.hostClientId) {
+        room.hostClientId = cleanClientId;
+    }
+    const isHost = room.hostClientId === cleanClientId;
+    if (room.mode === "host-only" && !isHost) {
+        return { ok: false, status: 403, message: "当前房间为仅房主点歌模式" };
+    }
+    if (!rawSong?.songmid) {
+        return { ok: false, status: 400, message: "songmid is required" };
+    }
+    if (room.queue.length >= MAX_ROOM_QUEUE_SIZE) {
+        return { ok: false, status: 400, message: `房间队列已满（最多 ${MAX_ROOM_QUEUE_SIZE} 首）` };
+    }
+
+    const normalized = normalizeIncomingSong(rawSong, isHost ? "房主" : "成员");
+    const queued: InternalQueuedSong = {
+        ...normalized,
+        queueId: `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        addedByClientId: cleanClientId,
+        addedAt: Date.now(),
+        cookie: options.cookie ?? null,
+    };
+
+    if (options.playNext && isHost) {
+        room.queue.unshift(queued);
+    } else {
+        room.queue.push(queued);
+    }
+
+    const positionInQueue = options.playNext && isHost ? 1 : room.queue.length;
+    emitRoomEvent(room.roomId);
+
+    return {
+        ok: true,
+        startedImmediately: false,
+        positionInQueue,
+        room: getRoomSnapshot(room.roomId, cleanClientId)!,
+    };
+}
+
+export function manageRoomQueue(
+    clientId: string,
+    roomId: string,
+    action: "remove" | "promote" | "clear",
+    queueId = "",
+): { ok: true; room: RoomSnapshot } | { ok: false; status: number; message: string } {
+    const room = getRoom(roomId);
+    if (!room) {
+        return { ok: false, status: 404, message: "房间不存在" };
+    }
+    const cleanClientId = clientId || DEFAULT_CLIENT_ID;
+    const isHost = room.hostClientId === cleanClientId;
+
+    if (action === "clear") {
+        if (!isHost) {
+            return { ok: false, status: 403, message: "仅房主可以清空队列" };
+        }
+        room.queue = [];
+        emitRoomEvent(room.roomId);
+        return { ok: true, room: getRoomSnapshot(room.roomId, cleanClientId)! };
+    }
+
+    const index = room.queue.findIndex((item) => item.queueId === queueId);
+    if (index === -1) {
+        return { ok: false, status: 404, message: "队列歌曲不存在" };
+    }
+    const item = room.queue[index];
+
+    if (action === "remove") {
+        if (!isHost && item.addedByClientId !== cleanClientId) {
+            return { ok: false, status: 403, message: "只能移出自己点的歌曲" };
+        }
+        room.queue.splice(index, 1);
+        emitRoomEvent(room.roomId);
+        return { ok: true, room: getRoomSnapshot(room.roomId, cleanClientId)! };
+    }
+
+    if (!isHost && room.mode === "host-only") {
+        return { ok: false, status: 403, message: "仅房主可以调整队列顺序" };
+    }
+    room.queue.splice(index, 1);
+    room.queue.unshift(item);
+    emitRoomEvent(room.roomId);
+    return { ok: true, room: getRoomSnapshot(room.roomId, cleanClientId)! };
+}
+
+export function shiftNextQueuedSong(
+    clientId: string,
+    roomId: string,
+):
+    | { ok: true; track: InternalQueuedSong | null }
+    | { ok: false; status: number; message: string } {
+    const room = getRoom(roomId);
+    if (!room) {
+        return { ok: true, track: null };
+    }
+    const cleanClientId = clientId || DEFAULT_CLIENT_ID;
+    const isHost = !room.hostClientId || room.hostClientId === cleanClientId;
+    if (!isHost && room.mode === "host-only") {
+        return { ok: false, status: 403, message: "仅房主可以切下一首" };
+    }
+    const nextTrack = room.queue.shift() ?? null;
+    if (nextTrack) {
+        emitRoomEvent(room.roomId);
+    }
+    return { ok: true, track: nextTrack };
 }
 
 export function clearCurrentSong(clientId = DEFAULT_CLIENT_ID, roomId = ""): void {
     const session = getSession(clientId);
     session.currentRequestSeq += 1;
     const room = getRoom(roomId);
-    if (room && room.ownerClientId === (clientId || DEFAULT_CLIENT_ID)) {
+    const cleanClientId = clientId || DEFAULT_CLIENT_ID;
+    if (
+        room &&
+        (room.ownerClientId === cleanClientId || room.hostClientId === cleanClientId)
+    ) {
         room.currentSong = null;
         room.ownerClientId = "";
+        room.status = "paused";
+        room.anchorPositionSec = 0;
+        room.anchorServerTimeMs = Date.now();
+        room.trackSeq += 1;
         room.seq += 1;
         emitRoomEvent(room.roomId);
     }
@@ -274,76 +617,88 @@ export async function resolveDirectPlayback(
     song: any,
     cookie?: string | null,
     roomId = "",
+    options: { initialPositionSec?: number; status?: RoomPlaybackStatus } = {},
 ): Promise<ResolvePlaybackResult> {
-    const session = getSession(clientId);
+    const cleanClientId = clientId || DEFAULT_CLIENT_ID;
+    const normalizedRoomId = normalizeRoomId(roomId);
+    if (normalizedRoomId) {
+        const room = getRoom(normalizedRoomId, true);
+        if (room) {
+            if (!room.hostClientId) {
+                room.hostClientId = cleanClientId;
+            }
+            if (room.mode === "host-only" && room.hostClientId !== cleanClientId) {
+                return {
+                    ok: false,
+                    reason: "forbidden",
+                    message: "当前房间为仅房主点歌模式",
+                };
+            }
+        }
+    }
+
+    const session = getSession(cleanClientId);
     const requestSeq = ++session.currentRequestSeq;
     const normalized = normalizeIncomingSong(song);
-    session.currentSong = { ...normalized };
-    const normalizedRoomId = normalizeRoomId(roomId);
+    session.currentSong = {
+        ...normalized,
+        playSource: undefined,
+        playSourceLabel: undefined,
+    };
 
     const songmid = normalized.songmid;
     if (!songmid) return { ok: false, reason: "failed" };
 
     try {
-        const hasCachedAudio = await musicCacheService.verifyCachedAudioAvailable(songmid);
-        if (requestSeq !== session.currentRequestSeq) {
-            logInfo(TAG, "Ignoring stale playback resolution", { clientId, songmid });
-            return { ok: false, reason: "superseded" };
-        }
-        if (hasCachedAudio) {
-            session.currentSong.sourceUrl = `/api/offline-library/audio/${songmid}`;
-            session.currentSong.playQuality = "local-cache";
-            session.currentSong.playUrl = session.currentSong.sourceUrl;
-            if (normalizedRoomId) {
-                publishRoomCurrentSong(normalizedRoomId, clientId, session.currentSong);
+        const resolved = await audioSourceRegistry.resolveAudioWithFallback(
+            {
+                clientId: cleanClientId,
+                roomId: normalizedRoomId,
+                song: normalized,
+                cookie: cookie ?? null,
+            },
+            () => requestSeq !== session.currentRequestSeq,
+        );
+
+        if (resolved.ok === false) {
+            if (resolved.reason === "superseded") {
+                logInfo(TAG, "Ignoring stale playback resolution", { clientId: cleanClientId, songmid });
+                return { ok: false, reason: "superseded" };
             }
-
-            logInfo(TAG, "Using cached audio for playback", {
-                clientId,
-                roomId: normalizedRoomId || undefined,
-                songmid,
-                playUrl: session.currentSong.playUrl,
-            });
-
-            return { ok: true, playUrl: session.currentSong.playUrl };
-        }
-
-        const { result, playableUrl, quality } = await qqMusicService.resolveSongPlayback(songmid, cookie ?? null);
-        if (requestSeq !== session.currentRequestSeq) {
-            logInfo(TAG, "Ignoring stale playback resolution", { clientId, songmid });
-            return { ok: false, reason: "superseded" };
-        }
-        if (!playableUrl) {
-            logWarn(TAG, "Resolved playback did not include a playable URL", {
-                songmid,
-                quality: quality ?? null,
-                resultCode: result?.data?.code ?? result?.code ?? null,
-                resultMessage: result?.data?.msg || result?.data?.message || result?.msg || result?.message || null,
-            });
             return {
                 ok: false,
                 reason: "failed",
-                message: "QQ Music did not return a playable URL. Try binding a valid QQ Music cookie or choose a cached offline track.",
+                message: resolved.message,
             };
         }
 
-        session.currentSong.sourceUrl = playableUrl;
-        session.currentSong.playQuality = quality ?? undefined;
-        session.currentSong.playUrl = playableUrl;
+        session.currentSong.sourceUrl = resolved.sourceUrl;
+        session.currentSong.playQuality = resolved.playQuality;
+        session.currentSong.playSource = resolved.providerId;
+        session.currentSong.playSourceLabel = resolved.providerLabel;
+        session.currentSong.playUrl = resolved.playUrl;
+        if (!Number(session.currentSong.interval || 0) && Number(resolved.durationSec || 0) > 0) {
+            session.currentSong.interval = Number(resolved.durationSec);
+        }
         if (normalizedRoomId) {
-            publishRoomCurrentSong(normalizedRoomId, clientId, session.currentSong);
+            publishRoomCurrentSong(normalizedRoomId, cleanClientId, session.currentSong, options);
         }
 
-        logInfo(TAG, "Resolved direct playback URL", {
-            clientId,
+        logInfo(TAG, "Resolved playback URL", {
+            provider: resolved.providerId,
+            clientId: cleanClientId,
             roomId: normalizedRoomId || undefined,
             songmid,
-            quality: quality ?? null,
+            quality: session.currentSong.playQuality ?? null,
         });
 
-        return { ok: true, playUrl: session.currentSong.playUrl };
+        return {
+            ok: true,
+            playUrl: resolved.playUrl,
+            cacheOptions: resolved.cacheOptions,
+        };
     } catch (err) {
-        logError(TAG, "Failed to resolve playback", err as Error, { clientId, songmid });
+        logError(TAG, "Failed to resolve playback", err as Error, { clientId: cleanClientId, songmid });
         return requestSeq !== session.currentRequestSeq
             ? { ok: false, reason: "superseded" }
             : { ok: false, reason: "failed", message: (err as Error)?.message || "Failed to resolve playback" };
@@ -353,8 +708,8 @@ export async function resolveDirectPlayback(
 /**
  * 缓存当前播放的歌曲到离线曲库。
  */
-export function cacheSong(song: any, sourceUrl: string): void {
-    musicCacheService.cachePlayedSong(song, sourceUrl).catch((error) => {
+export function cacheSong(song: any, sourceUrl: string, options: CachePlaybackOptions = {}): void {
+    musicCacheService.cachePlayedSong(song, sourceUrl, options).catch((error) => {
         logError(TAG, "Failed to cache song", error, { songmid: song.songmid });
     });
 }

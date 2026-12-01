@@ -9,6 +9,23 @@ if (fs.existsSync(envPath)) {
 
 export type StorageDriver = "local" | "s3";
 export type S3ServeMode = "proxy" | "redirect";
+export type BuiltInAudioSourceKind = "cache" | "qqmusic" | "youtube";
+export type AudioSourceKind = BuiltInAudioSourceKind | (string & {});
+
+export interface YouTubeMusicConfig {
+    enabled: boolean;
+    ytdlpBin: string;
+    cookiesFile: string;
+    proxy: string;
+    timeoutMs: number;
+    preferYtmSearch: boolean;
+    maxConcurrent: number;
+}
+
+export interface AudioSourcesConfig {
+    priority: AudioSourceKind[];
+    youtube: YouTubeMusicConfig;
+}
 
 export interface ObjectStorageConfig {
     driver: StorageDriver;
@@ -105,6 +122,32 @@ export function readObjectStorageConfig(): ObjectStorageConfig {
     };
 }
 
+const SAFE_AUDIO_SOURCE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+function parseAudioPriority(raw: string | undefined): AudioSourceKind[] {
+    const parsed = (raw || "")
+        .split(",")
+        .map((item) => item.trim().toLowerCase())
+        .filter((item) => SAFE_AUDIO_SOURCE_ID_RE.test(item));
+    const unique = Array.from(new Set(parsed));
+    return unique.length > 0 ? unique : ["cache", "qqmusic", "youtube"];
+}
+
+export function readAudioSourcesConfig(): AudioSourcesConfig {
+    return {
+        priority: parseAudioPriority(process.env.ECHO_MUSIC_AUDIO_PRIORITY || process.env.AUDIO_SOURCE_PRIORITY),
+        youtube: {
+            enabled: parseBool(process.env.ECHO_MUSIC_YOUTUBE_ENABLED ?? process.env.AUDIO_SOURCE_YOUTUBE, true),
+            ytdlpBin: (process.env.ECHO_MUSIC_YTDLP_BIN || "yt-dlp").trim() || "yt-dlp",
+            cookiesFile: (process.env.ECHO_MUSIC_YOUTUBE_COOKIES_FILE || "").trim(),
+            proxy: (process.env.ECHO_MUSIC_YOUTUBE_PROXY || "").trim(),
+            timeoutMs: Math.max(5000, Number(process.env.ECHO_MUSIC_YOUTUBE_TIMEOUT_MS || 20000) || 20000),
+            preferYtmSearch: parseBool(process.env.ECHO_MUSIC_YOUTUBE_PREFER_YTM_SEARCH, true),
+            maxConcurrent: Math.max(1, Math.min(4, Number(process.env.ECHO_MUSIC_YOUTUBE_MAX_CONCURRENT || 2) || 2)),
+        },
+    };
+}
+
 const storagePaths = resolveStoragePaths();
 
 export const config = {
@@ -113,6 +156,9 @@ export const config = {
         ...storagePaths,
         objectStorage: readObjectStorageConfig(),
     },
+
+    // 音频解析源与优先级配置
+    audioSources: readAudioSourcesConfig(),
 
     // 第三方 API 与服务配置
     api: {

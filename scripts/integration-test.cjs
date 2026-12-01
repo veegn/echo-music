@@ -274,8 +274,157 @@ async function main() {
     const skippedStatus = await requestJson(baseUrl, '/api/player/status', { headers: { ...clientAHeaders, ...roomHeaders } });
     assert(skippedStatus.body.currentSong === null, 'room status should clear current song after host skip');
 
+    // Sync, Queue, Next, Mode, Takeover & Leave integration
+    const roomSyncHeaders = { 'X-Echo-Room-Id': 'integration-room-sync' };
+    const startViaQueue = await requestJson(baseUrl, '/api/player/queue', {
+      method: 'POST',
+      headers: { ...clientAHeaders, ...roomSyncHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        action: 'add',
+        song: {
+          songmid,
+          songname: 'Cached Integration Song',
+          singer: 'Integration Tester',
+          albumname: 'Integration Album',
+          albummid: 'integration-album',
+        },
+      }),
+    });
+    assert(startViaQueue.status === 200 && startViaQueue.body.startedImmediately === true, 'queue add on idle room should start immediately');
+    assert(startViaQueue.body.room?.isHost === true, 'creator should become room host');
+
+    const enqueueSecond = await requestJson(baseUrl, '/api/player/queue', {
+      method: 'POST',
+      headers: { ...clientBHeaders, ...roomSyncHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        action: 'add',
+        song: {
+          songmid,
+          songname: 'Queued Integration Track',
+          singer: 'Queue Tester',
+        },
+      }),
+    });
+    assert(enqueueSecond.status === 200 && enqueueSecond.body.startedImmediately === false, 'queue add during playback should enqueue');
+    assert(enqueueSecond.body.positionInQueue === 1, 'second song should be at position 1 in queue');
+
+    const guestSyncBlocked = await requestJson(baseUrl, '/api/player/sync', {
+      method: 'POST',
+      headers: { ...clientBHeaders, ...roomSyncHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'pause', positionSec: 12 }),
+    });
+    assert(guestSyncBlocked.status === 403, 'non-host sync should return 403');
+
+    const hostPause = await requestJson(baseUrl, '/api/player/sync', {
+      method: 'POST',
+      headers: { ...clientAHeaders, ...roomSyncHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'pause', positionSec: 15 }),
+    });
+    assert(hostPause.status === 200 && hostPause.body.room?.status === 'paused', 'host pause sync should pause room');
+    assert(hostPause.body.room?.anchorPositionSec === 15, 'host pause sync should record anchorPositionSec');
+
+    const modeHostOnly = await requestJson(baseUrl, '/api/player/mode', {
+      method: 'POST',
+      headers: { ...clientAHeaders, ...roomSyncHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'host-only' }),
+    });
+    assert(modeHostOnly.status === 200 && modeHostOnly.body.room?.mode === 'host-only', 'host should switch mode to host-only');
+
+    const guestQueueBlocked = await requestJson(baseUrl, '/api/player/queue', {
+      method: 'POST',
+      headers: { ...clientBHeaders, ...roomSyncHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'add', song: { songmid, songname: 'Blocked Track', singer: 'Guest' } }),
+    });
+    assert(guestQueueBlocked.status === 403, 'guest enqueue in host-only mode should return 403');
+
+    const nextQueued = await requestJson(baseUrl, '/api/player/next', {
+      method: 'POST',
+      headers: { ...clientAHeaders, ...roomSyncHeaders },
+    });
+    assert(nextQueued.status === 200 && nextQueued.body.empty === false, 'host /next should play queued song');
+    assert(nextQueued.body.playUrl === `/api/offline-library/audio/${songmid}`, '/next should return resolved playUrl');
+
+    const takeover = await requestJson(baseUrl, '/api/player/takeover', {
+      method: 'POST',
+      headers: { ...clientBHeaders, ...roomSyncHeaders },
+    });
+    assert(takeover.status === 200 && takeover.body.room?.isHost === true, 'takeover should transfer host');
+
+    await requestJson(baseUrl, '/api/player/heartbeat', {
+      method: 'POST',
+      headers: { ...clientAHeaders, ...roomSyncHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ listening: true, previewOnly: false }),
+    });
+    const leaveHost = await requestJson(baseUrl, '/api/player/leave', {
+      method: 'POST',
+      headers: { ...clientBHeaders, ...roomSyncHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ roomId: 'integration-room-sync', clientId: 'integration-client-b' }),
+    });
+    assert(leaveHost.status === 200, 'leave should return 200');
+    const afterHostLeave = await requestJson(baseUrl, '/api/player/status', {
+      headers: { ...clientAHeaders, ...roomSyncHeaders },
+    });
+    assert(afterHostLeave.body.room?.isHost === true, 'host should auto-handoff on leave');
+
     const missingAudio = await requestJson(baseUrl, '/api/offline-library/audio/missing-song');
     assert(missingAudio.status === 404, 'missing cached audio should return 404');
+
+    const missingYtStream = await requestJson(baseUrl, '/api/player/stream/youtube/missing-song');
+    assert(missingYtStream.status === 404, 'missing youtube stream should return 404');
+
+    const missingUnknownProviderStream = await requestJson(baseUrl, '/api/player/stream/unknown-provider/missing-song');
+    assert(missingUnknownProviderStream.status === 404, 'unknown provider stream should return 404');
+
+    const sourcesRes = await requestJson(baseUrl, '/api/player/sources');
+    assert(sourcesRes.status === 200, 'player sources should return 200');
+    assert(Array.isArray(sourcesRes.body.priority) && Array.isArray(sourcesRes.body.sources), 'player sources payload should include priority and registered sources');
+    assert(sourcesRes.body.sources.some((s) => s.id === 'youtube'), 'youtube provider should be registered');
+
+    const badUpdateSources = await requestJson(baseUrl, '/api/player/sources', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ priority: ['nonexistent-source'] }),
+    });
+    assert(badUpdateSources.status === 400, 'invalid audio priority should return 400');
+
+    const updateSources = await requestJson(baseUrl, '/api/player/sources', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ priority: ['youtube', 'cache', 'qqmusic'] }),
+    });
+    assert(updateSources.status === 200 && updateSources.body.isCustom === true, 'updating audio source order should succeed');
+    assert(updateSources.body.priority[0] === 'youtube', 'youtube should become first priority');
+
+    const persistedSources = await requestJson(baseUrl, '/api/player/sources');
+    assert(persistedSources.body.priority[0] === 'youtube', 'updated priority should persist across GET /api/player/sources');
+
+    const resetSources = await requestJson(baseUrl, '/api/player/sources', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ reset: true }),
+    });
+    assert(resetSources.status === 200 && resetSources.body.isCustom === false, 'resetting audio source order should succeed');
+
+    const ytAuthInitial = await requestJson(baseUrl, '/api/player/youtube/auth');
+    assert(ytAuthInitial.status === 200 && ytAuthInitial.body.success === true, 'GET /api/player/youtube/auth should return 200');
+
+    const ytAuthBad = await requestJson(baseUrl, '/api/player/youtube/auth', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ cookies: 'PREF=anonymous_only' }),
+    });
+    assert(ytAuthBad.status === 400, 'YouTube auth without session cookies should return 400');
+
+    const ytAuthSave = await requestJson(baseUrl, '/api/player/youtube/auth', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ cookies: 'SID=it_sid; __Secure-1PSID=it_psid' }),
+    });
+    assert(ytAuthSave.status === 200 && ytAuthSave.body.configured === true && ytAuthSave.body.source === 'settings', 'YouTube auth save should persist cookies');
+    assert(JSON.stringify(ytAuthSave.body).includes('it_sid') === false, 'YouTube auth response must never echo plaintext cookie values');
+
+    const ytAuthDelete = await requestJson(baseUrl, '/api/player/youtube/auth', { method: 'DELETE' });
+    assert(ytAuthDelete.status === 200 && ytAuthDelete.body.configured === false, 'DELETE /api/player/youtube/auth should clear cookies');
 
     console.log(JSON.stringify({
       player: {
@@ -287,6 +436,8 @@ async function main() {
         otherRoomIsolated: otherRoomStatus.body.currentSong === null,
         presence: heartbeatB.body.presence,
         ownSkipStatus: ownSkip.status,
+        roomSyncQueueNext: nextQueued.body.empty === false,
+        hostAutoHandoffOnLeave: afterHostLeave.body.room?.isHost === true,
       },
       offlineLibrary: {
         missingAudioStatus: missingAudio.status,

@@ -20,7 +20,7 @@ const LYRIC_DIR = storagePaths.cacheLyricDir;
 const DB_FILE = storagePaths.cacheDbFile;
 const LOCAL_CACHE_AUDIO_SOURCE_PREFIX = "local-cache://";
 const S3_CACHE_AUDIO_SOURCE_PREFIX = "s3-cache://";
-const AUDIO_FILE_EXTENSIONS = new Set([".mp3", ".m4a", ".aac", ".flac", ".ape", ".wav", ".ogg"]);
+const AUDIO_FILE_EXTENSIONS = new Set([".mp3", ".m4a", ".aac", ".flac", ".ape", ".wav", ".ogg", ".opus", ".webm"]);
 
 export type StoredResource =
     | { kind: "local"; filePath: string; mimeType: string; size?: number; filename: string }
@@ -155,8 +155,16 @@ function getCoverExtension(sourceUrl: string): string {
     }
 }
 
-function getAudioFilePath(songmid: string, sourceUrl: string): string {
-    return path.join(AUDIO_DIR, `${sanitizeFileSegment(songmid)}.${getAudioExtension(sourceUrl)}`);
+function resolveAudioExtension(sourceUrl: string, overrideExt?: string): string {
+    const cleaned = String(overrideExt || "").replace(/^\./, "").toLowerCase();
+    if (cleaned && AUDIO_FILE_EXTENSIONS.has(`.${cleaned}`)) {
+        return cleaned;
+    }
+    return getAudioExtension(sourceUrl);
+}
+
+function getAudioFilePath(songmid: string, sourceUrl: string, overrideExt?: string): string {
+    return path.join(AUDIO_DIR, `${sanitizeFileSegment(songmid)}.${resolveAudioExtension(sourceUrl, overrideExt)}`);
 }
 
 function getCoverFilePath(songmid: string, sourceUrl: string): string {
@@ -637,11 +645,16 @@ function updateCoverFields(songmid: string, coverSourceUrl: string, coverLocalPa
     }
 }
 
-async function downloadFile(sourceUrl: string, targetPath: string): Promise<number> {
+async function downloadFile(
+    sourceUrl: string,
+    targetPath: string,
+    headers?: Record<string, string>,
+): Promise<number> {
     const response = await axios.get(sourceUrl, {
         responseType: "stream",
         timeout: config.api.qqMusicTimeoutMs,
         maxRedirects: config.api.maxRedirects,
+        ...(headers && Object.keys(headers).length > 0 ? { headers } : {}),
     });
 
     await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
@@ -934,7 +947,11 @@ async function resolveLyricSnippet(songmid: string): Promise<string> {
     }
 }
 
-async function performCacheSong(song: Song, audioUrl: string): Promise<void> {
+async function performCacheSong(
+    song: Song,
+    audioUrl: string,
+    options: { audioExt?: string; headers?: Record<string, string> } = {},
+): Promise<void> {
     if (!song?.songmid || !audioUrl) {
         return;
     }
@@ -961,8 +978,8 @@ async function performCacheSong(song: Song, audioUrl: string): Promise<void> {
 
     if (objectStorage.isObjectStorageEnabled()) {
         const cfg = objectStorage.getObjectStorageConfig();
-        const audioExt = getAudioExtension(audioUrl);
-        const audioKey = getS3AudioKey(song.songmid, audioUrl);
+        const audioExt = resolveAudioExtension(audioUrl, options.audioExt);
+        const audioKey = getS3AudioKey(song.songmid, `.${audioExt}`);
         audioLocalPath = objectStorage.toS3Uri(cfg.bucket, audioKey);
 
         const existingAudio = await objectStorage.headObject(audioKey);
@@ -972,7 +989,7 @@ async function performCacheSong(song: Song, audioUrl: string): Promise<void> {
             }
             const tmpAudio = createTempFilePath(`audio-${song.songmid}`, `.${audioExt}`);
             try {
-                await downloadFile(audioUrl, tmpAudio);
+                await downloadFile(audioUrl, tmpAudio, options.headers);
                 audioSize = await objectStorage.putFile(audioKey, tmpAudio, objectStorage.getMimeType(`.${audioExt}`));
                 recordStorageObject(audioKey, "audio", audioSize);
                 logInfo(TAG, "Cached audio file to S3", { songmid: song.songmid, audioKey, audioSize });
@@ -1021,7 +1038,7 @@ async function performCacheSong(song: Song, audioUrl: string): Promise<void> {
         }
     } else {
         ensureCacheDirs();
-        const audioPath = getAudioFilePath(song.songmid, audioUrl);
+        const audioPath = getAudioFilePath(song.songmid, audioUrl, options.audioExt);
         const coverPath = coverSourceUrl ? getCoverFilePath(song.songmid, coverSourceUrl) : "";
 
         if (!fileExists(audioPath)) {
@@ -1029,7 +1046,7 @@ async function performCacheSong(song: Song, audioUrl: string): Promise<void> {
                 throw new Error("缓存已达到设置的上限，无法下载音频");
             }
             try {
-                audioSize = await downloadFile(audioUrl, audioPath);
+                audioSize = await downloadFile(audioUrl, audioPath, options.headers);
             } catch (error) {
                 if (isNoSpaceError(error)) {
                     pauseCacheWrites(error);
@@ -1361,13 +1378,17 @@ process.on("beforeExit", () => {
     shutdown();
 });
 
-export async function cachePlayedSong(song: Song, audioUrl: string): Promise<void> {
+export async function cachePlayedSong(
+    song: Song,
+    audioUrl: string,
+    options: { audioExt?: string; headers?: Record<string, string> } = {},
+): Promise<void> {
     if (!song?.songmid || !audioUrl) {
         return;
     }
 
     enqueueJob("cache", song.songmid, async () => {
-        await performCacheSong(song, audioUrl);
+        await performCacheSong(song, audioUrl, options);
     });
 }
 

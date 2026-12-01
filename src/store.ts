@@ -15,14 +15,42 @@ export interface SongInfo {
   albumname?: string;
   interval?: number;
   playUrl?: string;
+  playQuality?: string | number;
+  playSource?: string;
+  playSourceLabel?: string;
   roomSeq?: number;
   roomStartedAt?: number;
+}
+
+export type RoomMode = 'collaborative' | 'host-only';
+export type RoomPlaybackStatus = 'playing' | 'paused';
+
+export interface QueuedSongInfo extends SongInfo {
+  id?: string;
+  queueId: string;
+  addedByClientId: string;
+  addedAt: number;
+}
+
+export interface RoomStateInfo {
+  roomId: string;
+  hostClientId: string;
+  isHost: boolean;
+  mode: RoomMode;
+  status: RoomPlaybackStatus;
+  anchorPositionSec: number;
+  anchorServerTimeMs: number;
+  playbackRate: number;
+  seq: number;
+  queue: QueuedSongInfo[];
 }
 
 interface PendingPlay {
   song: SongInfo;
   /** Monotonic counter so Player can detect new requests (even for the same song) */
   seq: number;
+  /** True when user clicked from search/playlist/library to add (play or enqueue if in room) */
+  preferQueue?: boolean;
 }
 
 interface AppState {
@@ -46,8 +74,8 @@ interface AppState {
   joinRoom: (roomId: string) => boolean;
   leaveRoom: () => void;
 
-  /** Request Player to play a song (called from MusicPanel, OfflineLibrary, etc.) */
-  requestPlay: (song: SongInfo) => void;
+  /** Request Player to play or enqueue a song (called from MusicPanel, OfflineLibrary, etc.) */
+  requestPlay: (song: SongInfo, options?: { preferQueue?: boolean }) => void;
   /** Player calls this after picking up the pending song */
   consumePlayRequest: () => void;
 }
@@ -156,9 +184,9 @@ export const useStore = create<AppState>((set, get) => ({
     set({ roomId: '' });
   },
 
-  requestPlay: (song) => {
+  requestPlay: (song, options) => {
     playSeq += 1;
-    set({ pendingPlaySong: { song, seq: playSeq } });
+    set({ pendingPlaySong: { song, seq: playSeq, preferQueue: options?.preferQueue ?? true } });
   },
 
   consumePlayRequest: () => {

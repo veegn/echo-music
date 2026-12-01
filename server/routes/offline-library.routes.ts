@@ -18,9 +18,14 @@ function streamFile(
     }
     res.setHeader("Cache-Control", cacheControl);
     res.setHeader("Content-Disposition", `${inline ? "inline" : "attachment"}; filename="${path.basename(filePath)}"`);
-    res.sendFile(filePath, (err: any) => {
-        if (err && err.code !== "ECONNABORTED" && err.code !== "EPIPE" && !res.headersSent) {
-            logError(TAG, "Failed to send file", err, { filePath });
+    res.sendFile(filePath, { dotfiles: "allow" }, (err: any) => {
+        if (err && err.code !== "ECONNABORTED" && err.code !== "EPIPE") {
+            if (err.statusCode !== 404) {
+                logError(TAG, "Failed to send file", err, { filePath });
+            }
+            if (!res.headersSent) {
+                res.status(err.statusCode || 404).end();
+            }
         }
     });
 }

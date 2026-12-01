@@ -1,14 +1,19 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { motion } from 'framer-motion';
-import { Music, Play, Pause, SkipForward, Loader2, Users, Link2, Check, LogOut } from 'lucide-react';
+import {
+  Music, Play, Pause, SkipForward, Loader2, Users, Link2, Check, LogOut,
+  ListMusic, Crown, Lock, Unlock, RefreshCw, ArrowUp, X,
+  HardDrive, Disc3, Radio, Globe,
+} from 'lucide-react';
 import { useStore, createRandomRoomId } from '../store';
-import type { SongInfo } from '../store';
+import type { RoomStateInfo, SongInfo } from '../store';
 import { useAudioPlayer } from '../hooks/useAudioPlayer';
 import { useOfflineRandom } from '../hooks/useOfflineRandom';
 import { usePlayerPolling } from '../hooks/usePlayerPolling';
 import { useMediaSession } from '../hooks/useMediaSession';
 import { extractRadioTracks, formatSinger, normalizeTrack } from '../utils/music';
 import Lyrics from './Lyrics';
+import PlaybackProgressBar from './PlaybackProgressBar';
 
 interface PlayerProps {
   activeTab: 'player' | 'panel' | 'library';
@@ -22,9 +27,86 @@ interface RoomPresence {
 }
 
 const ROOM_STATUS_HINT_MS = 3200;
+const DRIFT_CHECK_INTERVAL_MS = 4000;
+const DRIFT_RATE_THRESHOLD_SEC = 0.6;
+const DRIFT_SEEK_THRESHOLD_SEC = 2.5;
 const FALLBACK_COVER =
   'data:image/svg+xml;utf8,' +
   encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><rect width="300" height="300" fill="#1f2937"/><circle cx="150" cy="130" r="58" fill="#10b981" opacity=".45"/><path d="M114 195c44 26 85 10 102-28" fill="none" stroke="#d1fae5" stroke-width="14" stroke-linecap="round"/><circle cx="124" cy="122" r="10" fill="#ecfdf5"/><circle cx="176" cy="122" r="10" fill="#ecfdf5"/></svg>');
+
+interface AudioSourceBadgeMeta {
+  id: string;
+  label: string;
+  qualityLabel: string;
+  badgeClass: string;
+  Icon: typeof HardDrive;
+}
+
+function getAudioSourceMeta(song: SongInfo | null): AudioSourceBadgeMeta | null {
+  if (!song) return null;
+
+  let sourceId = String(song.playSource || '').trim().toLowerCase();
+  if (!sourceId && song.playUrl) {
+    if (song.playUrl.startsWith('/api/offline-library/audio/')) {
+      sourceId = 'cache';
+    } else {
+      const streamMatch = /^\/api\/player\/stream\/([^/]+)\//.exec(song.playUrl);
+      if (streamMatch) {
+        sourceId = decodeURIComponent(streamMatch[1]).toLowerCase();
+      } else if (/qq\.com|qqmusic/i.test(song.playUrl)) {
+        sourceId = 'qqmusic';
+      }
+    }
+  }
+  if (!sourceId && typeof song.playQuality === 'string') {
+    if (song.playQuality === 'local-cache') sourceId = 'cache';
+    else if (song.playQuality.startsWith('ytmusic-')) sourceId = 'youtube';
+  }
+  if (!sourceId) return null;
+
+  const rawQuality = song.playQuality !== undefined && song.playQuality !== null ? String(song.playQuality) : '';
+  let qualityLabel = '';
+  if (rawQuality && rawQuality !== 'local-cache') {
+    qualityLabel = rawQuality.startsWith('ytmusic-')
+      ? rawQuality.slice('ytmusic-'.length).toUpperCase()
+      : rawQuality.toUpperCase();
+  }
+
+  switch (sourceId) {
+    case 'cache':
+      return {
+        id: sourceId,
+        label: song.playSourceLabel || '离线缓存',
+        qualityLabel,
+        badgeClass: 'border-emerald-400/25 bg-emerald-500/10 text-emerald-300',
+        Icon: HardDrive,
+      };
+    case 'qqmusic':
+      return {
+        id: sourceId,
+        label: song.playSourceLabel || 'QQ 音乐',
+        qualityLabel,
+        badgeClass: 'border-sky-400/25 bg-sky-500/10 text-sky-300',
+        Icon: Disc3,
+      };
+    case 'youtube':
+      return {
+        id: sourceId,
+        label: song.playSourceLabel || 'YouTube Music',
+        qualityLabel,
+        badgeClass: 'border-rose-400/25 bg-rose-500/10 text-rose-300',
+        Icon: Radio,
+      };
+    default:
+      return {
+        id: sourceId,
+        label: song.playSourceLabel || sourceId.toUpperCase(),
+        qualityLabel,
+        badgeClass: 'border-indigo-400/25 bg-indigo-500/10 text-indigo-300',
+        Icon: Globe,
+      };
+  }
+}
 
 export default function Player({ activeTab, setActiveTab }: PlayerProps) {
   const { clientId, roomId, cookie, showToast, pendingPlaySong, consumePlayRequest, joinRoom, leaveRoom } = useStore();
@@ -34,6 +116,9 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
   const [skipLocked, setSkipLocked] = useState(false);
   const [roomPreviewOnly, setRoomPreviewOnly] = useState(false);
   const [roomSeq, setRoomSeq] = useState(0);
+  const [roomState, setRoomState] = useState<RoomStateInfo | null>(null);
+  const [isDetached, setIsDetached] = useState(false);
+  const [showQueue, setShowQueue] = useState(false);
   const [roomPresence, setRoomPresence] = useState<RoomPresence>({ online: 0, listening: 0, previewing: 0 });
   const [roomStatusHintVisible, setRoomStatusHintVisible] = useState(false);
   const [showJoinInput, setShowJoinInput] = useState(false);
@@ -42,8 +127,15 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
   const playRequestSeq = useRef(0);
   const resolvingPlayRef = useRef(false);
   const pendingSeekRef = useRef<number | null>(null);
+  const clockOffsetRef = useRef(0);
+  const isSeekingRef = useRef(false);
+  const isDetachedRef = useRef(false);
   const lastRoomStatusKeyRef = useRef('');
   const roomStatusHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    isDetachedRef.current = isDetached;
+  }, [isDetached]);
 
   // Reset progress when song changes
   useEffect(() => {
@@ -53,9 +145,9 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
 
   // ── 播放状态与逻辑 Hooks ──
   const {
-    audioRef, isPlaying, setIsPlaying, currentTime, setCurrentTime,
-    audioLoading, playUrl, loadPlayUrl, pauseAudio,
-    togglePlay, resetPlayback,
+    audioRef, isPlaying, setIsPlaying, getCurrentTime, setCurrentTime, subscribeTime,
+    audioLoading, playUrl, loadPlayUrl, playAudio, pauseAudio,
+    setPlaybackRate, seekTo, togglePlay, resetPlayback,
   } = useAudioPlayer();
 
   const { nextOfflineTrack, pickRandom, advanceNext } = useOfflineRandom(cookie);
@@ -68,6 +160,26 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
       : FALLBACK_COVER;
   }, []);
 
+  const notifyRoomLeave = useCallback((targetRoomId: string, useBeacon = false) => {
+    if (!targetRoomId) return;
+    const payload = JSON.stringify({ roomId: targetRoomId, clientId });
+    if (useBeacon && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      const blob = new Blob([payload], { type: 'application/json' });
+      navigator.sendBeacon('/api/player/leave', blob);
+      return;
+    }
+    void fetch('/api/player/leave', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Echo-Client-Id': clientId,
+        'X-Echo-Room-Id': targetRoomId,
+      },
+      body: payload,
+      keepalive: true,
+    }).catch(() => {});
+  }, [clientId]);
+
   useEffect(() => () => {
     if (roomStatusHintTimerRef.current) {
       clearTimeout(roomStatusHintTimerRef.current);
@@ -78,11 +190,28 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
     if (!roomId) {
       setRoomPreviewOnly(false);
       setRoomSeq(0);
+      setRoomState(null);
+      setIsDetached(false);
+      setShowQueue(false);
+      setPlaybackRate(1);
       setRoomPresence({ online: 0, listening: 0, previewing: 0 });
       lastRoomStatusKeyRef.current = '';
       setRoomStatusHintVisible(false);
     }
-  }, [roomId]);
+  }, [roomId, setPlaybackRate]);
+
+  useEffect(() => {
+    if (!roomId) return;
+    const handlePageHide = () => {
+      notifyRoomLeave(roomId, true);
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
+    };
+  }, [notifyRoomLeave, roomId]);
 
   useEffect(() => {
     if (!roomId || !currentSong) {
@@ -91,7 +220,8 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
       return;
     }
 
-    const roomStatusKey = `${roomId}:${currentSong.songmid}:${roomSeq}:${roomPreviewOnly ? 'preview' : 'sync'}`;
+    const modeTag = roomPreviewOnly ? 'preview' : isDetached ? 'detached' : roomState?.status || 'sync';
+    const roomStatusKey = `${roomId}:${currentSong.songmid}:${roomSeq}:${modeTag}`;
     if (roomStatusKey === lastRoomStatusKeyRef.current) return;
 
     lastRoomStatusKeyRef.current = roomStatusKey;
@@ -103,26 +233,55 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
       setRoomStatusHintVisible(false);
       roomStatusHintTimerRef.current = null;
     }, ROOM_STATUS_HINT_MS);
-  }, [currentSong, roomId, roomPreviewOnly, roomSeq]);
+  }, [currentSong, isDetached, roomId, roomPreviewOnly, roomSeq, roomState?.status]);
 
   const commitPlayingSong = useCallback((song: SongInfo) => {
     setCurrentSong(song);
-    setDuration(Number(song.interval || 0));
+    const nextInterval = Number(song.interval || 0);
+    if (nextInterval > 0) {
+      setDuration(nextInterval);
+    } else if (audioRef.current && Number.isFinite(audioRef.current.duration) && audioRef.current.duration > 0) {
+      setDuration(audioRef.current.duration);
+    }
     setRoomPreviewOnly(false);
     setRoomSeq(Number(song.roomSeq || 0));
-  }, []);
+  }, [audioRef]);
 
-  const getRoomSeekTime = useCallback((song: SongInfo | null, serverTime?: number) => {
+  const getExpectedRoomPosition = useCallback((
+    room: RoomStateInfo | null,
+    song: SongInfo | null,
+    serverTimeOverride?: number,
+    clockOffsetOverride?: number,
+  ) => {
+    const maxDuration = Number(song?.interval || duration || 0);
+    const clampPosition = (pos: number) => {
+      const nonNegative = Math.max(0, pos);
+      if (maxDuration > 0) return Math.min(nonNegative, Math.max(0, maxDuration - 1));
+      return nonNegative;
+    };
+
+    if (room) {
+      const base = Number(room.anchorPositionSec || 0);
+      if (room.status === 'paused') {
+        return clampPosition(base);
+      }
+      const offsetMs = clockOffsetOverride ?? clockOffsetRef.current;
+      const estimatedServerNow = serverTimeOverride ? Number(serverTimeOverride) : Date.now() + offsetMs;
+      const anchorTime = Number(room.anchorServerTimeMs || estimatedServerNow);
+      const rate = Number(room.playbackRate || 1) || 1;
+      const elapsedSec = Math.max(0, (estimatedServerNow - anchorTime) / 1000) * rate;
+      return clampPosition(base + elapsedSec);
+    }
+
     const roomStartedAt = Number(song?.roomStartedAt || 0);
     if (!roomStartedAt) return 0;
-    const now = Number(serverTime || Date.now());
-    const offset = Math.max(0, (now - roomStartedAt) / 1000);
-    const maxDuration = Number(song?.interval || duration || 0);
-    if (maxDuration > 0) return Math.min(offset, Math.max(0, maxDuration - 2));
-    return offset;
+    const offsetMs = clockOffsetOverride ?? clockOffsetRef.current;
+    const now = serverTimeOverride ? Number(serverTimeOverride) : Date.now() + offsetMs;
+    return clampPosition((now - roomStartedAt) / 1000);
   }, [duration]);
 
-  const handlePlayerStatus = useCallback((data: any) => {
+  const applyRoomStatus = useCallback((data: any, clockOffsetMs: number, forceSync = false) => {
+    clockOffsetRef.current = clockOffsetMs;
     if (!roomId || data.roomId !== roomId) {
       return true;
     }
@@ -135,9 +294,16 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
       });
     }
 
+    const nextRoom: RoomStateInfo | null = data.room ?? null;
+    if (data.room !== undefined) {
+      setRoomState(nextRoom);
+    }
+
     if (!data.currentSong) {
       setRoomPreviewOnly(false);
       setRoomSeq(0);
+      setIsDetached(false);
+      setPlaybackRate(1);
       if (!playUrl) {
         setCurrentSong(null);
       }
@@ -148,28 +314,116 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
       return true;
     }
 
-    const nextRoomSeq = Number(data.roomSeq || data.currentSong.roomSeq || 0);
+    const detached = forceSync ? false : isDetachedRef.current;
+    if (detached) {
+      return true;
+    }
+
+    const nextTrackSeq = Number(data.roomSeq || data.currentSong.roomSeq || 0);
     const previewOnly = Boolean(data.previewOnly);
     setRoomPreviewOnly(previewOnly || !playUrl);
-    setRoomSeq(nextRoomSeq);
+    setRoomSeq(nextTrackSeq);
 
     const nextSongmid = data.currentSong.songmid;
     const currentSongmid = currentSong?.songmid;
-    const currentRoomSeq = Number(currentSong?.roomSeq || roomSeq || 0);
+    const currentTrackSeq = Number(currentSong?.roomSeq || roomSeq || 0);
+    const isNewTrack = Boolean(
+      nextSongmid && (nextSongmid !== currentSongmid || (nextTrackSeq && nextTrackSeq !== currentTrackSeq)),
+    );
     setCurrentSong(data.currentSong);
-    if (
-      playUrl &&
-      data.currentSong.playUrl &&
-      nextSongmid &&
-      (nextSongmid !== currentSongmid || (nextRoomSeq && nextRoomSeq !== currentRoomSeq))
-    ) {
-      pendingSeekRef.current = getRoomSeekTime(data.currentSong, data.serverTime);
-      loadPlayUrl(data.currentSong.playUrl);
-      setCurrentTime(0);
-      setRoomPreviewOnly(false);
+
+    if (!playUrl || !data.currentSong.playUrl) {
+      return true;
     }
+
+    setRoomPreviewOnly(false);
+    const shouldPlay = nextRoom ? nextRoom.status !== 'paused' : true;
+    const targetPos = getExpectedRoomPosition(nextRoom, data.currentSong, data.serverTime, clockOffsetMs);
+
+    if (isNewTrack) {
+      pendingSeekRef.current = targetPos;
+      setPlaybackRate(1);
+      loadPlayUrl(data.currentSong.playUrl, { autoPlay: shouldPlay });
+      setCurrentTime(targetPos);
+      return true;
+    }
+
+    if (!nextRoom) return true;
+
+    const audio = audioRef.current;
+    if (!audio) return true;
+
+    if (nextRoom.status === 'paused') {
+      if (!audio.paused) {
+        pauseAudio();
+      }
+      setPlaybackRate(1);
+      if (Math.abs((audio.currentTime || 0) - targetPos) > 0.35) {
+        seekTo(targetPos);
+        setCurrentTime(targetPos);
+      }
+      return true;
+    }
+
+    // Room status is 'playing'
+    const diff = Math.abs((audio.currentTime || 0) - targetPos);
+    if (audio.paused) {
+      if (diff > 0.6) {
+        seekTo(targetPos);
+        setCurrentTime(targetPos);
+      }
+      playAudio();
+    } else if (diff > 2.0 && !isSeekingRef.current) {
+      seekTo(targetPos);
+      setCurrentTime(targetPos);
+      setPlaybackRate(1);
+    }
+
     return true;
-  }, [currentSong?.roomSeq, currentSong?.songmid, getRoomSeekTime, loadPlayUrl, playUrl, roomId, roomSeq, setCurrentTime]);
+  }, [
+    audioRef, currentSong?.roomSeq, currentSong?.songmid, getExpectedRoomPosition,
+    loadPlayUrl, pauseAudio, playAudio, playUrl, roomId, roomSeq, seekTo,
+    setCurrentTime, setPlaybackRate,
+  ]);
+
+  const handlePlayerStatus = useCallback((data: any, clockOffsetMs: number) => {
+    return applyRoomStatus(data, clockOffsetMs, false);
+  }, [applyRoomStatus]);
+
+  useEffect(() => {
+    if (!roomId || !roomState || !playUrl || roomPreviewOnly || isDetached || roomState.isHost || roomState.status !== 'playing') {
+      setPlaybackRate(1);
+      return;
+    }
+
+    const timer = setInterval(() => {
+      const audio = audioRef.current;
+      if (!audio || audio.paused || resolvingPlayRef.current || isSeekingRef.current) {
+        return;
+      }
+      const expected = getExpectedRoomPosition(roomState, currentSong);
+      const diff = expected - audio.currentTime;
+      const absDiff = Math.abs(diff);
+
+      if (absDiff > DRIFT_SEEK_THRESHOLD_SEC) {
+        setPlaybackRate(1);
+        seekTo(expected);
+        setCurrentTime(expected);
+      } else if (absDiff > DRIFT_RATE_THRESHOLD_SEC) {
+        setPlaybackRate(diff > 0 ? 1.04 : 0.96);
+      } else if (audio.playbackRate !== 1) {
+        setPlaybackRate(1);
+      }
+    }, DRIFT_CHECK_INTERVAL_MS);
+
+    return () => {
+      clearInterval(timer);
+      setPlaybackRate(1);
+    };
+  }, [
+    audioRef, currentSong, getExpectedRoomPosition, isDetached, playUrl,
+    roomId, roomPreviewOnly, roomState, seekTo, setCurrentTime, setPlaybackRate,
+  ]);
 
   useEffect(() => {
     if (!roomId) return;
@@ -184,7 +438,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
             'X-Echo-Room-Id': roomId,
           },
           body: JSON.stringify({
-            listening: Boolean(playUrl && isPlaying),
+            listening: Boolean(playUrl && isPlaying && !isDetached),
             previewOnly: Boolean(currentSong && roomPreviewOnly),
           }),
         });
@@ -204,11 +458,11 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
     reportPresence();
     const t = setInterval(reportPresence, 10000);
     return () => clearInterval(t);
-  }, [clientId, currentSong?.songmid, isPlaying, playUrl, roomId, roomPreviewOnly]);
+  }, [clientId, currentSong?.songmid, isDetached, isPlaying, playUrl, roomId, roomPreviewOnly]);
 
   // ── 核心播放控制 actions ──
   const playSong = useCallback(async (song: SongInfo, overrideRoomId?: string) => {
-    const targetRoomId = overrideRoomId !== undefined ? overrideRoomId : roomId;
+    const targetRoomId = overrideRoomId !== undefined ? overrideRoomId : (isDetachedRef.current ? '' : roomId);
     const requestSeq = ++playRequestSeq.current;
     resolvingPlayRef.current = true;
     pauseAudio();
@@ -231,6 +485,9 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
       if (requestSeq !== playRequestSeq.current) return;
       resolvingPlayRef.current = false;
       setResolvingPlay(false);
+      if (data.room) {
+        setRoomState(data.room);
+      }
       if (res.status === 202) {
         return;
       }
@@ -240,6 +497,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
       }
       if (data.playUrl) {
         pendingSeekRef.current = 0;
+        setPlaybackRate(1);
         commitPlayingSong(data.song || song);
         loadPlayUrl(data.playUrl);
       } else {
@@ -252,7 +510,134 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
         showToast('播放解析失败', 'error');
       }
     }
-  }, [clientId, commitPlayingSong, cookie, loadPlayUrl, pauseAudio, roomId, setCurrentTime, showToast]);
+  }, [clientId, commitPlayingSong, cookie, loadPlayUrl, pauseAudio, roomId, setCurrentTime, setPlaybackRate, showToast]);
+
+  const publishCurrentPlaybackToRoom = useCallback(async (targetRoomId: string) => {
+    if (!currentSong || !playUrl) return;
+    const currentPos = audioRef.current?.currentTime ?? getCurrentTime();
+    const knownDuration = Number(currentSong.interval || audioRef.current?.duration || duration || 0);
+    const status = isPlaying ? 'playing' : 'paused';
+    try {
+      const res = await fetch('/api/player/play', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Echo-Client-Id': clientId,
+          'X-Echo-Room-Id': targetRoomId,
+          ...(cookie ? { 'X-QQMusic-Cookie': cookie } : {}),
+        },
+        body: JSON.stringify({
+          ...currentSong,
+          ...(knownDuration > 0 ? { interval: Math.round(knownDuration) } : {}),
+          playUrl,
+          initialPositionSec: currentPos,
+          status,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data?.error || '同步房间当前曲目失败', 'error');
+        return;
+      }
+      if (data.room) {
+        setRoomState(data.room);
+      }
+      if (data.song) {
+        commitPlayingSong(data.song);
+      }
+    } catch {
+      showToast('创建房间后同步曲目失败', 'error');
+    }
+  }, [audioRef, clientId, commitPlayingSong, cookie, currentSong, duration, getCurrentTime, isPlaying, playUrl, showToast]);
+
+  const enqueueRoomSong = useCallback(async (song: SongInfo, playNext = false) => {
+    if (!roomId) {
+      await playSong(song);
+      return;
+    }
+    try {
+      const res = await fetch('/api/player/queue', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Echo-Client-Id': clientId,
+          'X-Echo-Room-Id': roomId,
+          ...(cookie ? { 'X-QQMusic-Cookie': cookie } : {}),
+        },
+        body: JSON.stringify({ action: 'add', song, playNext }),
+      });
+      const data = await res.json();
+      if (data.room) {
+        setRoomState(data.room);
+      }
+      if (!res.ok) {
+        showToast(data?.error || '加入队列失败', 'error');
+        return;
+      }
+      if (data.startedImmediately) {
+        if (data.playUrl) {
+          pendingSeekRef.current = 0;
+          setIsDetached(false);
+          setPlaybackRate(1);
+          commitPlayingSong(data.song || song);
+          loadPlayUrl(data.playUrl);
+        } else {
+          showToast(data?.error || '播放链接解析失败', 'error');
+        }
+        return;
+      }
+      showToast(`已加入房间队列（第 ${data.positionInQueue || 1} 首）`, 'success');
+    } catch {
+      showToast('加入队列失败', 'error');
+    }
+  }, [clientId, commitPlayingSong, cookie, loadPlayUrl, playSong, roomId, setPlaybackRate, showToast]);
+
+  const manageQueueAction = useCallback(async (action: 'remove' | 'promote' | 'clear', queueId?: string) => {
+    if (!roomId) return;
+    try {
+      const res = await fetch('/api/player/queue', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Echo-Client-Id': clientId,
+          'X-Echo-Room-Id': roomId,
+        },
+        body: JSON.stringify({ action, queueId }),
+      });
+      const data = await res.json();
+      if (data.room) {
+        setRoomState(data.room);
+      }
+      if (!res.ok) {
+        showToast(data?.error || '队列操作失败', 'error');
+      }
+    } catch {
+      showToast('队列操作失败', 'error');
+    }
+  }, [clientId, roomId, showToast]);
+
+  const syncRoomPlayback = useCallback(async (action: 'pause' | 'resume' | 'seek', positionSec: number) => {
+    if (!roomId) return;
+    try {
+      const res = await fetch('/api/player/sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Echo-Client-Id': clientId,
+          'X-Echo-Room-Id': roomId,
+        },
+        body: JSON.stringify({ action, positionSec }),
+      });
+      const data = await res.json();
+      if (res.ok && data.room) {
+        setRoomState(data.room);
+      } else if (res.status === 403 && data?.error) {
+        showToast(data.error, 'error');
+      }
+    } catch (error) {
+      console.warn('Failed to sync room playback', error);
+    }
+  }, [clientId, roomId, showToast]);
 
   const playRandomOfflineTrack = useCallback(async () => {
     const cachedTrack = nextOfflineTrack || pickRandom();
@@ -324,17 +709,51 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
     setSkipLocked(true);
     window.setTimeout(() => setSkipLocked(false), 600);
     try {
+      if (roomId && !isDetachedRef.current) {
+        if (roomState && !roomState.isHost && roomState.mode === 'host-only') {
+          showToast('仅房主模式下仅房主可切歌，可点击“接管房主”', 'info');
+          return;
+        }
+        const nextRes = await fetch('/api/player/next', {
+          method: 'POST',
+          headers: {
+            'X-Echo-Client-Id': clientId,
+            'X-Echo-Room-Id': roomId,
+            ...(cookie ? { 'X-QQMusic-Cookie': cookie } : {}),
+          },
+        });
+        const nextData = await nextRes.json();
+        if (nextRes.status === 403) {
+          showToast(nextData?.error || '当前仅房主可切歌', 'error');
+          return;
+        }
+        if (nextData.room) {
+          setRoomState(nextData.room);
+        }
+        if (nextRes.ok && !nextData.empty) {
+          if (nextData.playUrl) {
+            pendingSeekRef.current = 0;
+            setPlaybackRate(1);
+            commitPlayingSong(nextData.song);
+            loadPlayUrl(nextData.playUrl);
+            return;
+          }
+          showToast(nextData?.error || '队列下一首暂不可播，切换随机曲目', 'info');
+        }
+      }
+
       if (await continuePlayback()) {
         return;
       }
 
       playRequestSeq.current += 1;
       setResolvingPlay(false);
+      const activeSyncRoomId = roomId && !isDetachedRef.current ? roomId : '';
       await fetch('/api/player/skip', {
         method: 'POST',
         headers: {
           'X-Echo-Client-Id': clientId,
-          ...(roomId ? { 'X-Echo-Room-Id': roomId } : {}),
+          ...(activeSyncRoomId ? { 'X-Echo-Room-Id': activeSyncRoomId } : {}),
         },
       });
       setCurrentSong(null);
@@ -343,23 +762,67 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
       showToast('跳过失败', 'error');
       console.warn('Failed to skip current song', error);
     }
-  }, [clientId, continuePlayback, resetPlayback, roomId, skipLocked, showToast]);
+  }, [
+    clientId, commitPlayingSong, continuePlayback, cookie, loadPlayUrl,
+    resetPlayback, roomId, roomState, setPlaybackRate, showToast, skipLocked,
+  ]);
+
+  const handleTogglePlay = useCallback(() => {
+    if (!roomId || isDetachedRef.current) {
+      togglePlay();
+      return;
+    }
+
+    if (roomState && !roomState.isHost) {
+      if (isPlaying) {
+        pauseAudio();
+        setIsDetached(true);
+        setPlaybackRate(1);
+        showToast('已暂停并切换为自由听，点击“回到同步”恢复', 'info');
+      } else {
+        playAudio();
+        setIsDetached(true);
+        setPlaybackRate(1);
+        showToast('房间暂停中，已为你切换为自由听播放', 'info');
+      }
+      return;
+    }
+
+    const positionSec = audioRef.current?.currentTime ?? getCurrentTime();
+    const nextAction = isPlaying ? 'pause' : 'resume';
+    togglePlay();
+    void syncRoomPlayback(nextAction, positionSec);
+  }, [
+    audioRef, getCurrentTime, isPlaying, pauseAudio, playAudio, roomId,
+    roomState, setPlaybackRate, showToast, syncRoomPlayback, togglePlay,
+  ]);
 
   const handlePrimaryPlay = useCallback(async () => {
     if (currentSong) {
       if (!playUrl && currentSong.playUrl) {
-        pendingSeekRef.current = roomId ? getRoomSeekTime(currentSong) : 0;
-        loadPlayUrl(currentSong.playUrl);
+        const targetPos = roomId ? getExpectedRoomPosition(roomState, currentSong) : 0;
+        const shouldPlay = !roomState || roomState.status !== 'paused';
+        pendingSeekRef.current = targetPos;
+        loadPlayUrl(currentSong.playUrl, { autoPlay: shouldPlay });
         setRoomPreviewOnly(false);
+        setIsDetached(false);
+        setPlaybackRate(1);
+        if (roomState?.status === 'paused') {
+          showToast('已加入房间（当前房主暂停中）', 'info');
+        }
         return;
       }
-      togglePlay();
+      handleTogglePlay();
       return;
     }
 
     if (resolvingPlay || audioLoading) return;
     await continuePlayback();
-  }, [audioLoading, continuePlayback, currentSong, getRoomSeekTime, loadPlayUrl, playUrl, resolvingPlay, roomId, togglePlay]);
+  }, [
+    audioLoading, continuePlayback, currentSong, getExpectedRoomPosition,
+    handleTogglePlay, loadPlayUrl, playUrl, resolvingPlay, roomId, roomState,
+    setPlaybackRate, showToast,
+  ]);
 
   const copyRoomShareLink = useCallback(async (targetRoomId: string) => {
     const shareUrl = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(targetRoomId)}`;
@@ -377,11 +840,12 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
     const nextRoomId = createRandomRoomId();
     if (!joinRoom(nextRoomId)) return;
     setShowJoinInput(false);
+    setIsDetached(false);
     await copyRoomShareLink(nextRoomId);
     if (currentSong && playUrl) {
-      void playSong(currentSong, nextRoomId);
+      void publishCurrentPlaybackToRoom(nextRoomId);
     }
-  }, [copyRoomShareLink, currentSong, joinRoom, playSong, playUrl]);
+  }, [copyRoomShareLink, currentSong, joinRoom, playUrl, publishCurrentPlaybackToRoom]);
 
   const handleJoinRoomSubmit = useCallback((e: React.FormEvent) => {
     e.preventDefault();
@@ -391,16 +855,106 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
     }
     setRoomInput('');
     setShowJoinInput(false);
+    setIsDetached(false);
     showToast('已加入一起听房间', 'success');
   }, [joinRoom, roomInput, showToast]);
 
   const handleLeaveRoom = useCallback(() => {
+    const activeRoomId = roomId;
     if (roomPreviewOnly && !playUrl) {
       setCurrentSong(null);
     }
+    setIsDetached(false);
+    setShowQueue(false);
+    setPlaybackRate(1);
+    setRoomState(null);
     leaveRoom();
+    if (activeRoomId) {
+      notifyRoomLeave(activeRoomId, false);
+    }
     showToast('已退出一起听，切换为独立播放', 'info');
-  }, [leaveRoom, playUrl, roomPreviewOnly, showToast]);
+  }, [leaveRoom, notifyRoomLeave, playUrl, roomId, roomPreviewOnly, setPlaybackRate, showToast]);
+
+  const handleResync = useCallback(async () => {
+    setIsDetached(false);
+    isDetachedRef.current = false;
+    setPlaybackRate(1);
+    if (!roomId) return;
+    try {
+      const startMs = Date.now();
+      const res = await fetch('/api/player/status', {
+        headers: {
+          'X-Echo-Client-Id': clientId,
+          'X-Echo-Room-Id': roomId,
+        },
+      });
+      const rtt = Date.now() - startMs;
+      const data = await res.json();
+      const offsetMs = typeof data?.serverTime === 'number'
+        ? data.serverTime - (startMs + rtt / 2)
+        : clockOffsetRef.current;
+      applyRoomStatus(data, offsetMs, true);
+      showToast('已回到房间同步播放', 'success');
+    } catch {
+      showToast('同步房间状态失败，请稍后重试', 'error');
+    }
+  }, [applyRoomStatus, clientId, roomId, setPlaybackRate, showToast]);
+
+  const handleToggleMode = useCallback(async () => {
+    if (!roomId || !roomState?.isHost) return;
+    const nextMode = roomState.mode === 'host-only' ? 'collaborative' : 'host-only';
+    try {
+      const res = await fetch('/api/player/mode', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Echo-Client-Id': clientId,
+          'X-Echo-Room-Id': roomId,
+        },
+        body: JSON.stringify({ mode: nextMode }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data?.error || '切换房间模式失败', 'error');
+        return;
+      }
+      if (data.room) setRoomState(data.room);
+      showToast(nextMode === 'host-only' ? '已切换为仅房主点歌切歌' : '已切换为全员可点歌协作模式', 'success');
+    } catch {
+      showToast('切换房间模式失败', 'error');
+    }
+  }, [clientId, roomId, roomState?.isHost, roomState?.mode, showToast]);
+
+  const handleTakeover = useCallback(async () => {
+    if (!roomId) return;
+    try {
+      const res = await fetch('/api/player/takeover', {
+        method: 'POST',
+        headers: {
+          'X-Echo-Client-Id': clientId,
+          'X-Echo-Room-Id': roomId,
+        },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data?.error || '接管房主失败', 'error');
+        return;
+      }
+      if (data.room) setRoomState(data.room);
+      setIsDetached(false);
+      setPlaybackRate(1);
+      showToast('已接管房主控制权', 'success');
+    } catch {
+      showToast('接管房主失败', 'error');
+    }
+  }, [clientId, roomId, setPlaybackRate, showToast]);
+
+  const handleAudioEnded = useCallback(() => {
+    if (roomId && roomState && !roomState.isHost && !isDetachedRef.current) {
+      return;
+    }
+    void skipSong();
+  }, [roomId, roomState, skipSong]);
 
   // ── 播放状态同步 SSE（仅在加入房间时启用） ──
   usePlayerPolling({
@@ -415,32 +969,46 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
   useEffect(() => {
     if (pendingPlaySong && pendingPlaySong.seq !== lastConsumedSeq.current) {
       lastConsumedSeq.current = pendingPlaySong.seq;
-      playSong(pendingPlaySong.song);
+      const shouldQueue = Boolean(roomId && !isDetachedRef.current && pendingPlaySong.preferQueue !== false);
       consumePlayRequest();
+      if (shouldQueue) {
+        void enqueueRoomSong(pendingPlaySong.song);
+      } else {
+        void playSong(pendingPlaySong.song);
+      }
     }
-  }, [pendingPlaySong, playSong, consumePlayRequest]);
+  }, [pendingPlaySong, playSong, enqueueRoomSong, consumePlayRequest, roomId]);
 
   // ── 系统媒体控制 Media Session ──
-  useMediaSession(currentSong, togglePlay, skipSong);
+  useMediaSession(currentSong, handleTogglePlay, skipSong);
 
   // ── 进度条拖动逻辑 Seek logic ──
-  const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleSeekDrag = useCallback((time: number) => {
     if (resolvingPlay) return;
-    const time = parseFloat(e.target.value);
+    isSeekingRef.current = true;
     setCurrentTime(time);
     if (audioRef.current) {
       audioRef.current.currentTime = time;
     }
-  };
+  }, [audioRef, resolvingPlay, setCurrentTime]);
 
-  const formatProgressTime = (time: number) => {
-    if (isNaN(time) || !isFinite(time)) return '0:00';
-    const mins = Math.floor(time / 60);
-    const secs = Math.floor(time % 60);
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
-  };
+  const handleSeekCommit = useCallback((draggedTime: number) => {
+    isSeekingRef.current = false;
+    const time = audioRef.current?.currentTime ?? draggedTime;
+    if (!roomId || isDetachedRef.current) return;
+    if (roomState && !roomState.isHost) {
+      setIsDetached(true);
+      setPlaybackRate(1);
+      showToast('已自由跳转进度，点击“回到同步”恢复房间同步', 'info');
+      return;
+    }
+    if (roomState?.isHost) {
+      void syncRoomPlayback('seek', time);
+    }
+  }, [audioRef, roomId, roomState, setPlaybackRate, showToast, syncRoomPlayback]);
 
   const showMiniPlayer = activeTab !== 'player' && !!currentSong;
+  const audioSourceMeta = getAudioSourceMeta(currentSong);
 
   return (
     <div className={`flex flex-col min-h-0 overflow-hidden bg-transparent text-md-on-surface transition-all duration-300 ${
@@ -448,25 +1016,19 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
         ? 'flex-1 relative pointer-events-auto'
         : 'absolute inset-0 z-40 pointer-events-none'
     }`}>
-      {/* ============ AMBIENT GLOW MESH ============ */}
+      {/* ============ AMBIENT GLOW MESH (static gradient, zero blur filter RAF) ============ */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
-        <motion.div
-          animate={isPlaying ? {
-            scale: [1, 1.25, 0.9, 1],
-            x: ['-20%', '-10%', '-30%', '-20%'],
-            y: ['-30%', '-40%', '-20%', '-30%'],
-          } : { scale: 1 }}
-          transition={{ duration: 18, repeat: Infinity, ease: 'easeInOut' }}
-          className="absolute top-1/2 left-1/2 w-[550px] h-[550px] -translate-x-1/2 -translate-y-1/2 bg-md-primary/10 rounded-full mix-blend-screen filter blur-[120px]"
+        <div
+          className={`absolute top-1/2 left-1/2 w-[560px] h-[560px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-opacity duration-700 ${
+            isPlaying && activeTab === 'player' ? 'opacity-100' : 'opacity-45'
+          }`}
+          style={{ background: 'radial-gradient(circle, rgba(16, 185, 129, 0.14) 0%, transparent 68%)' }}
         />
-        <motion.div
-          animate={isPlaying ? {
-            scale: [1.1, 0.95, 1.2, 1.1],
-            x: ['-40%', '-50%', '-30%', '-40%'],
-            y: ['-20%', '-10%', '-30%', '-20%'],
-          } : { scale: 1 }}
-          transition={{ duration: 22, repeat: Infinity, ease: 'easeInOut' }}
-          className="absolute top-1/2 left-1/2 w-[480px] h-[480px] -translate-x-1/2 -translate-y-1/2 bg-indigo-500/10 rounded-full mix-blend-screen filter blur-[100px]"
+        <div
+          className={`absolute top-1/2 left-1/2 w-[500px] h-[500px] -translate-x-1/3 -translate-y-1/3 rounded-full transition-opacity duration-700 ${
+            isPlaying && activeTab === 'player' ? 'opacity-100' : 'opacity-45'
+          }`}
+          style={{ background: 'radial-gradient(circle, rgba(99, 102, 241, 0.12) 0%, transparent 68%)' }}
         />
       </div>
 
@@ -484,7 +1046,11 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
             ref={audioRef}
             playsInline
             preload="metadata"
-            onTimeUpdate={() => { if (audioRef.current) setCurrentTime(audioRef.current.currentTime); }}
+            onTimeUpdate={() => {
+              if (audioRef.current && !isSeekingRef.current) {
+                setCurrentTime(audioRef.current.currentTime);
+              }
+            }}
             onDurationChange={() => { if (audioRef.current) setDuration(audioRef.current.duration); }}
             onLoadedMetadata={() => {
               if (!audioRef.current) return;
@@ -499,88 +1065,264 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
             }}
             onPlay={() => setIsPlaying(true)}
             onPause={() => setIsPlaying(false)}
-            onEnded={skipSong}
+            onEnded={handleAudioEnded}
             className="absolute h-0 w-0 opacity-0 pointer-events-none"
           />
 
           {/* Listen-Together Room Bar */}
-          <div className="w-full flex flex-wrap items-center justify-between gap-2 px-1">
-            {roomId ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-2 rounded-full border border-md-primary/30 bg-md-primary/10 px-3.5 py-1.5 text-xs font-medium text-md-primary">
-                  <Users className="w-3.5 h-3.5" />
-                  一起听 · {roomId}
-                  <span className="text-md-on-surface-variant/80">
-                    ({roomPresence.online || 1} 在线 · {roomPresence.listening} 收听)
+          <div className="w-full flex flex-col gap-2 px-1">
+            <div className="w-full flex flex-wrap items-center justify-between gap-2">
+              {roomId ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-2 rounded-full border border-md-primary/30 bg-md-primary/10 px-3.5 py-1.5 text-xs font-medium text-md-primary">
+                    <Users className="w-3.5 h-3.5" />
+                    一起听 · {roomId}
+                    <span className="text-md-on-surface-variant/80">
+                      ({roomPresence.online || 1} 在线 · {roomPresence.listening} 收听)
+                    </span>
+                    {roomState && (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                          roomState.isHost
+                            ? 'bg-md-primary/20 text-md-primary'
+                            : isDetached
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : 'bg-white/10 text-md-on-surface-variant'
+                        }`}
+                      >
+                        {roomState.isHost ? (
+                          <>
+                            <Crown className="w-3 h-3" />
+                            房主
+                          </>
+                        ) : isDetached ? (
+                          '自由听'
+                        ) : (
+                          '同步中'
+                        )}
+                      </span>
+                    )}
                   </span>
-                </span>
-                <button
-                  onClick={() => void copyRoomShareLink(roomId)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-3 py-1.5 text-xs font-medium text-md-on-surface transition-colors cursor-pointer"
-                >
-                  {copiedRoomLink ? <Check className="w-3.5 h-3.5 text-md-primary" /> : <Link2 className="w-3.5 h-3.5" />}
-                  {copiedRoomLink ? '已复制链接' : '分享邀请'}
-                </button>
-                <button
-                  onClick={handleLeaveRoom}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-3 py-1.5 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  退出房间
-                </button>
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() => void handleCreateRoom()}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] px-3.5 py-1.5 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
-                >
-                  <Users className="w-3.5 h-3.5" />
-                  开启一起听
-                </button>
-                {showJoinInput ? (
-                  <form onSubmit={handleJoinRoomSubmit} className="inline-flex items-center gap-1.5">
-                    <input
-                      value={roomInput}
-                      onChange={(e) => setRoomInput(e.target.value)}
-                      placeholder="输入房间号"
-                      className="w-28 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs text-md-on-surface outline-none focus:border-md-primary/60"
-                      autoFocus
-                    />
+
+                  {roomState?.isHost ? (
                     <button
-                      type="submit"
-                      className="rounded-full bg-md-primary px-3 py-1 text-xs font-medium text-md-on-primary cursor-pointer"
+                      onClick={() => void handleToggleMode()}
+                      title="切换房间点歌与控制权限"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-3 py-1.5 text-xs font-medium text-md-on-surface transition-colors cursor-pointer"
                     >
-                      加入
+                      {roomState.mode === 'host-only' ? <Lock className="w-3.5 h-3.5 text-amber-300" /> : <Unlock className="w-3.5 h-3.5 text-md-primary" />}
+                      {roomState.mode === 'host-only' ? '仅房主控制' : '全员可点'}
                     </button>
+                  ) : roomState && (
                     <button
-                      type="button"
-                      onClick={() => { setShowJoinInput(false); setRoomInput(''); }}
-                      className="rounded-full px-2 py-1 text-xs text-md-on-surface-variant hover:text-md-on-surface cursor-pointer"
+                      onClick={() => void handleTakeover()}
+                      title="接管当前房间房主权限"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-3 py-1.5 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
                     >
-                      取消
+                      <Crown className="w-3.5 h-3.5" />
+                      接管房主
                     </button>
-                  </form>
-                ) : (
+                  )}
+
                   <button
-                    onClick={() => setShowJoinInput(true)}
-                    className="rounded-full px-2.5 py-1.5 text-xs text-md-on-surface-variant/80 hover:text-md-on-surface transition-colors cursor-pointer"
+                    onClick={() => setShowQueue((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                      showQueue
+                        ? 'border-md-primary/40 bg-md-primary/15 text-md-primary'
+                        : 'border-white/10 bg-white/5 hover:bg-white/10 text-md-on-surface'
+                    }`}
                   >
-                    加入房间
+                    <ListMusic className="w-3.5 h-3.5" />
+                    队列 ({roomState?.queue.length || 0})
                   </button>
+
+                  {!roomState?.isHost && (
+                    isDetached ? (
+                      <button
+                        onClick={() => void handleResync()}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-md-primary/40 bg-md-primary/15 hover:bg-md-primary/25 px-3 py-1.5 text-xs font-medium text-md-primary transition-colors cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        回到同步
+                      </button>
+                    ) : !roomPreviewOnly && playUrl ? (
+                      <button
+                        onClick={() => {
+                          setIsDetached(true);
+                          setPlaybackRate(1);
+                          showToast('已切换为自由听，可独立控制播放与进度', 'info');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-3 py-1.5 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
+                      >
+                        自由听
+                      </button>
+                    ) : null
+                  )}
+
+                  <button
+                    onClick={() => void copyRoomShareLink(roomId)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-3 py-1.5 text-xs font-medium text-md-on-surface transition-colors cursor-pointer"
+                  >
+                    {copiedRoomLink ? <Check className="w-3.5 h-3.5 text-md-primary" /> : <Link2 className="w-3.5 h-3.5" />}
+                    {copiedRoomLink ? '已复制链接' : '分享邀请'}
+                  </button>
+                  <button
+                    onClick={handleLeaveRoom}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-3 py-1.5 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    退出房间
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => void handleCreateRoom()}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] px-3.5 py-1.5 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    开启一起听
+                  </button>
+                  {showJoinInput ? (
+                    <form onSubmit={handleJoinRoomSubmit} className="inline-flex items-center gap-1.5">
+                      <input
+                        value={roomInput}
+                        onChange={(e) => setRoomInput(e.target.value)}
+                        placeholder="输入房间号"
+                        className="w-28 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs text-md-on-surface outline-none focus:border-md-primary/60"
+                        autoFocus
+                      />
+                      <button
+                        type="submit"
+                        className="rounded-full bg-md-primary px-3 py-1 text-xs font-medium text-md-on-primary cursor-pointer"
+                      >
+                        加入
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setShowJoinInput(false); setRoomInput(''); }}
+                        className="rounded-full px-2 py-1 text-xs text-md-on-surface-variant hover:text-md-on-surface cursor-pointer"
+                      >
+                        取消
+                      </button>
+                    </form>
+                  ) : (
+                    <button
+                      onClick={() => setShowJoinInput(true)}
+                      className="rounded-full px-2.5 py-1.5 text-xs text-md-on-surface-variant/80 hover:text-md-on-surface transition-colors cursor-pointer"
+                    >
+                      加入房间
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {roomId && showQueue && (
+              <div className="w-full rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-3.5 sm:p-4">
+                <div className="flex items-center justify-between mb-2.5">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-md-on-surface">
+                    <ListMusic className="w-4 h-4 text-md-primary" />
+                    <span>房间待播队列 ({roomState?.queue.length || 0})</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {roomState && roomState.queue.length > 0 && roomState.isHost && (
+                      <button
+                        onClick={() => void manageQueueAction('clear')}
+                        className="rounded-full px-2.5 py-1 text-[11px] text-md-on-surface-variant hover:text-md-on-surface hover:bg-white/5 transition-colors cursor-pointer"
+                      >
+                        清空队列
+                      </button>
+                    )}
+                    <button
+                      onClick={() => setShowQueue(false)}
+                      aria-label="收起队列"
+                      className="rounded-full p-1 text-md-on-surface-variant hover:text-md-on-surface hover:bg-white/5 transition-colors cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {!roomState || roomState.queue.length === 0 ? (
+                  <p className="text-xs text-md-on-surface-variant/75 py-2">
+                    队列为空 — 在搜索或本地曲库点歌将自动加入待播队列
+                  </p>
+                ) : (
+                  <div className="max-h-52 overflow-y-auto space-y-1.5 pr-1">
+                    {roomState.queue.map((item, idx) => {
+                      const canPromote = Boolean(roomState.isHost || roomState.mode === 'collaborative');
+                      const canRemove = Boolean(roomState.isHost || item.addedByClientId === clientId);
+                      return (
+                        <div
+                          key={item.queueId}
+                          className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] px-3 py-2 text-xs transition-colors"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <span className="w-5 text-center font-mono text-[11px] text-md-on-surface-variant/70 shrink-0">
+                              {idx + 1}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-medium text-md-on-surface">{item.songname}</p>
+                              <p className="truncate text-[11px] text-md-on-surface-variant">
+                                {formatSinger(item.singer)}
+                              </p>
+                            </div>
+                          </div>
+                          {(canPromote || canRemove) && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              {canPromote && idx > 0 && (
+                                <button
+                                  onClick={() => void manageQueueAction('promote', item.queueId)}
+                                  title="顶置到下一首"
+                                  className="rounded-lg p-1.5 text-md-on-surface-variant hover:text-md-primary hover:bg-white/10 transition-colors cursor-pointer"
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {canRemove && (
+                                <button
+                                  onClick={() => void manageQueueAction('remove', item.queueId)}
+                                  title="移除"
+                                  className="rounded-lg p-1.5 text-md-on-surface-variant hover:text-rose-400 hover:bg-white/10 transition-colors cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             )}
           </div>
 
           {/* Main Glass Player Card */}
-          <div className="w-full flex flex-col md:flex-row md:items-stretch bg-white/3 backdrop-blur-2xl rounded-[32px] overflow-hidden shadow-[0_32px_60px_-15px_rgba(0,0,0,0.6)] border border-white/5 md:h-[340px]">
+          <div className="w-full flex flex-col md:flex-row md:items-stretch bg-white/[0.04] backdrop-blur-md rounded-[32px] overflow-hidden shadow-[0_32px_60px_-15px_rgba(0,0,0,0.6)] border border-white/5 md:h-[340px]">
             <div className="flex-1 p-6 sm:p-8 flex flex-col justify-between w-full relative z-10">
               <div>
                 {currentSong ? (
                   <>
                     <h2 className="text-[28px] sm:text-[32px] font-semibold tracking-tight text-md-on-surface truncate leading-tight">{currentSong.songname}</h2>
-                    <p className="text-[16px] sm:text-[18px] text-md-on-surface-variant mt-2 tracking-wide font-medium">{formatSinger(currentSong.singer)}</p>
+                    <div className="mt-2 flex flex-wrap items-center gap-2.5">
+                      <p className="text-[16px] sm:text-[18px] text-md-on-surface-variant tracking-wide font-medium">{formatSinger(currentSong.singer)}</p>
+                      {audioSourceMeta && (
+                        <span
+                          data-audio-source={audioSourceMeta.id}
+                          title={`当前音源：${audioSourceMeta.label}${audioSourceMeta.qualityLabel ? ` (${audioSourceMeta.qualityLabel})` : ''}`}
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium tracking-wide ${audioSourceMeta.badgeClass}`}
+                        >
+                          <audioSourceMeta.Icon className="w-3 h-3 shrink-0" />
+                          <span>{audioSourceMeta.label}</span>
+                          {audioSourceMeta.qualityLabel && (
+                            <span className="opacity-75 font-mono text-[10px]">{audioSourceMeta.qualityLabel}</span>
+                          )}
+                        </span>
+                      )}
+                    </div>
                     {Boolean(roomId) && !resolvingPlay && roomStatusHintVisible && (
                       <motion.div
                         initial={{ opacity: 0, y: -4 }}
@@ -591,8 +1333,12 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                       >
                         <span className="truncate">
                           {roomPreviewOnly
-                            ? '房间正在播放，点击播放加入'
-                            : '已同步房间播放'}
+                            ? (roomState?.status === 'paused' ? '房间已暂停，点击播放加入' : '房间正在播放，点击播放加入')
+                            : isDetached
+                              ? '当前处于自由听模式'
+                              : roomState?.status === 'paused'
+                                ? '房主已暂停同步播放'
+                                : '已同步房间播放'}
                         </span>
                         <span className="whitespace-nowrap opacity-65">
                           {roomPresence.online} 在线 · {roomPresence.listening} 收听 · {roomPresence.previewing} 预览
@@ -613,26 +1359,14 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
 
               {/* Progress Slider */}
               {currentSong && (
-                <div className="w-full mt-6 space-y-1.5">
-                  <div className="relative group/slider w-full flex items-center">
-                    <input
-                      type="range"
-                      min={0}
-                      max={duration || 100}
-                      value={currentTime}
-                      onChange={handleSeek}
-                      disabled={resolvingPlay}
-                      className="w-full h-1 bg-white/10 rounded-lg appearance-none cursor-pointer accent-md-primary focus:outline-none transition-all group-hover/slider:h-1.5 disabled:cursor-wait disabled:opacity-60"
-                      style={{
-                        background: `linear-gradient(to right, var(--color-md-primary) 0%, var(--color-md-primary) ${duration ? (currentTime / duration) * 100 : 0}%, rgba(255,255,255,0.1) ${duration ? (currentTime / duration) * 100 : 0}%, rgba(255,255,255,0.1) 100%)`
-                      }}
-                    />
-                  </div>
-                  <div className="flex justify-between text-[11px] text-md-on-surface-variant font-mono tracking-wide">
-                    <span>{formatProgressTime(currentTime)}</span>
-                    <span>{formatProgressTime(duration)}</span>
-                  </div>
-                </div>
+                <PlaybackProgressBar
+                  duration={duration}
+                  disabled={resolvingPlay}
+                  active={activeTab === 'player'}
+                  subscribeTime={subscribeTime}
+                  onSeekDrag={handleSeekDrag}
+                  onSeekCommit={handleSeekCommit}
+                />
               )}
 
               <div className="pt-4">
@@ -688,7 +1422,11 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
           {/* Lyrics */}
           <div className="w-full max-w-2xl px-2 sm:px-6 text-center h-40 sm:h-56 flex flex-col justify-center">
             {currentSong ? (
-              <Lyrics songmid={currentSong.songmid} currentTime={currentTime} />
+              <Lyrics
+                songmid={currentSong.songmid}
+                subscribeTime={subscribeTime}
+                active={activeTab === 'player'}
+              />
             ) : (
               <p className="text-md-on-surface-variant text-[15px] font-semibold opacity-60">暂无播放中的歌词</p>
             )}
@@ -706,18 +1444,28 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
       >
         <div 
           onClick={() => setActiveTab('player')}
-          className="w-full bg-white/6 hover:bg-white/10 border border-white/10 backdrop-blur-2xl rounded-2xl px-4 py-3 flex items-center justify-between shadow-[0_12px_40px_-12px_rgba(0,0,0,0.6)] cursor-pointer active:scale-[0.99] transition-all"
+          className="w-full bg-white/[0.08] hover:bg-white/[0.12] border border-white/10 backdrop-blur-md rounded-2xl px-4 py-3 flex items-center justify-between shadow-[0_12px_40px_-12px_rgba(0,0,0,0.6)] cursor-pointer active:scale-[0.99] transition-all"
         >
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <img
               src={albumCoverUrl(currentSong, 80)}
               alt="mini album cover"
               className="w-10 h-10 rounded-full object-cover bg-white/5 transition-transform"
-              style={{ animation: isPlaying ? 'spin 12s linear infinite' : 'none' }}
+              style={{ animation: isPlaying && showMiniPlayer ? 'spin 12s linear infinite' : 'none' }}
               onError={(e) => { (e.target as HTMLImageElement).src = FALLBACK_COVER; }}
             />
             <div className="min-w-0 flex-1">
-              <h4 className="text-sm font-semibold tracking-tight text-md-on-surface truncate">{currentSong?.songname}</h4>
+              <div className="flex items-center gap-2 min-w-0">
+                <h4 className="text-sm font-semibold tracking-tight text-md-on-surface truncate">{currentSong?.songname}</h4>
+                {audioSourceMeta && (
+                  <span
+                    className={`hidden sm:inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium shrink-0 ${audioSourceMeta.badgeClass}`}
+                  >
+                    <audioSourceMeta.Icon className="w-2.5 h-2.5" />
+                    <span>{audioSourceMeta.label}</span>
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-md-on-surface-variant truncate mt-0.5">
                 {resolvingPlay ? `即将播放 · ${formatSinger(currentSong?.singer)}` : formatSinger(currentSong?.singer)}
               </p>
