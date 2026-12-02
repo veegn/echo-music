@@ -8,6 +8,7 @@ import {
     buildPlayUrlMap,
     createMusicuPayload,
     extractPlaylistsFromProfilePayload,
+    withNetworkRetry,
 } from "../services/qqmusic-upstream.js";
 import { extractPlayableUrl } from "../services/qqmusic-api-client.js";
 
@@ -74,5 +75,31 @@ describe("qqmusic-upstream helpers", () => {
             () => extractPlaylistsFromProfilePayload({ data: {} }),
             /did not contain a playlist array/,
         );
+    });
+
+    it("retries transient ECONNRESET errors and surfaces non-retryable errors immediately", async () => {
+        let attempts = 0;
+        const value = await withNetworkRetry(async () => {
+            attempts += 1;
+            if (attempts < 2) {
+                const err: any = new Error("read ECONNRESET");
+                err.code = "ECONNRESET";
+                throw err;
+            }
+            return "recovered";
+        }, 2, 10);
+        assert.equal(value, "recovered");
+        assert.equal(attempts, 2);
+
+        let nonRetryAttempts = 0;
+        await assert.rejects(
+            () =>
+                withNetworkRetry(async () => {
+                    nonRetryAttempts += 1;
+                    throw new Error("Invalid parameter");
+                }, 2, 10),
+            /Invalid parameter/,
+        );
+        assert.equal(nonRetryAttempts, 1);
     });
 });

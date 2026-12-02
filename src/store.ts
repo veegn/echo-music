@@ -36,6 +36,7 @@ export interface RoomStateInfo {
   roomId: string;
   hostClientId: string;
   isHost: boolean;
+  canTakeover?: boolean;
   mode: RoomMode;
   status: RoomPlaybackStatus;
   anchorPositionSec: number;

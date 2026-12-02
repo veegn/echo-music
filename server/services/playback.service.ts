@@ -42,6 +42,7 @@ interface InternalQueuedSong extends PublicQueuedSong {
 
 interface PlaybackRoom {
     roomId: string;
+    creatorClientId: string;
     hostClientId: string;
     mode: RoomMode;
     currentSong: RoomPlaybackSong | null;
@@ -62,6 +63,7 @@ export interface RoomSnapshot {
     roomId: string;
     hostClientId: string;
     isHost: boolean;
+    canTakeover: boolean;
     mode: RoomMode;
     status: RoomPlaybackStatus;
     anchorPositionSec: number;
@@ -130,6 +132,7 @@ function getRoom(roomId: string, createIfMissing = false): PlaybackRoom | null {
     if (!room && createIfMissing) {
         room = {
             roomId: normalized,
+            creatorClientId: "",
             hostClientId: "",
             mode: "collaborative",
             currentSong: null,
@@ -177,13 +180,69 @@ function toPublicQueue(queue: InternalQueuedSong[]): PublicQueuedSong[] {
     return queue.map(({ cookie: _cookie, ...rest }) => rest);
 }
 
+export function toPublicSong(song: RoomPlaybackSong | null | undefined): Omit<RoomPlaybackSong, "sourceUrl"> | null {
+    if (!song) return null;
+    const { sourceUrl: _sourceUrl, ...publicSong } = song;
+    return publicSong;
+}
+
+export function findSongMetadataByMid(songmid: string): Pick<Song, "songmid" | "songname" | "singer" | "albumname" | "interval"> | null {
+    const cleanMid = String(songmid || "").trim();
+    if (!cleanMid) return null;
+    for (const room of rooms.values()) {
+        if (room.currentSong?.songmid === cleanMid && room.currentSong.songname) {
+            return {
+                songmid: cleanMid,
+                songname: room.currentSong.songname,
+                singer: room.currentSong.singer,
+                albumname: room.currentSong.albumname,
+                interval: room.currentSong.interval,
+            };
+        }
+    }
+    for (const session of sessions.values()) {
+        if (session.currentSong?.songmid === cleanMid && session.currentSong.songname) {
+            return {
+                songmid: cleanMid,
+                songname: session.currentSong.songname,
+                singer: session.currentSong.singer,
+                albumname: session.currentSong.albumname,
+                interval: session.currentSong.interval,
+            };
+        }
+    }
+    const cached = musicCacheService.getCachedTrack(cleanMid);
+    if (cached) {
+        return {
+            songmid: cleanMid,
+            songname: cached.songname,
+            singer: cached.singer,
+            albumname: cached.albumname,
+            interval: cached.duration,
+        };
+    }
+    return null;
+}
+
+function canClientTakeoverRoom(room: PlaybackRoom, cleanClientId: string): boolean {
+    if (room.hostClientId && room.hostClientId === cleanClientId) return false;
+    if (room.mode !== "host-only" || !room.hostClientId || room.creatorClientId === cleanClientId) {
+        return true;
+    }
+    const hasHostPresence = room.presence.has(room.hostClientId);
+    const hasHostListener = Array.from(room.listeners.values()).includes(room.hostClientId);
+    return !(hasHostPresence || hasHostListener);
+}
+
 export function getRoomSnapshot(roomId: string, clientId = DEFAULT_CLIENT_ID): RoomSnapshot | null {
     const room = getRoom(roomId);
     if (!room) return null;
+    const cleanClientId = clientId || DEFAULT_CLIENT_ID;
     return {
         roomId: room.roomId,
         hostClientId: room.hostClientId,
-        isHost: Boolean(room.hostClientId && room.hostClientId === (clientId || DEFAULT_CLIENT_ID)),
+        isHost: Boolean(room.hostClientId && room.hostClientId === cleanClientId),
+        canTakeover: canClientTakeoverRoom(room, cleanClientId),
         mode: room.mode,
         status: room.status,
         anchorPositionSec: room.anchorPositionSec,
@@ -210,6 +269,16 @@ function emitRoomEvent(roomId: string): void {
     }
 }
 
+function assignInitialRoomHost(room: PlaybackRoom, clientId: string): void {
+    if (!clientId) return;
+    if (!room.creatorClientId) {
+        room.creatorClientId = clientId;
+    }
+    if (!room.hostClientId) {
+        room.hostClientId = clientId;
+    }
+}
+
 export function subscribeRoomEvents(
     roomId: string,
     listener: RoomEventListener,
@@ -221,8 +290,14 @@ export function subscribeRoomEvents(
     }
     const cleanClientId = clientId || DEFAULT_CLIENT_ID;
     room.listeners.set(listener, cleanClientId);
-    if (!room.hostClientId) {
-        room.hostClientId = cleanClientId;
+    assignInitialRoomHost(room, cleanClientId);
+    if (!room.presence.has(cleanClientId)) {
+        room.presence.set(cleanClientId, {
+            lastSeenAt: Date.now(),
+            listening: false,
+            previewOnly: Boolean(room.currentSong),
+        });
+        emitRoomEvent(room.roomId);
     }
     return () => {
         room.listeners.delete(listener);
@@ -239,6 +314,16 @@ export function subscribeRoomEvents(
     };
 }
 
+export function touchRoomClientPresence(roomId: string, clientId = DEFAULT_CLIENT_ID): void {
+    const room = getRoom(roomId);
+    if (!room) return;
+    const cleanClientId = clientId || DEFAULT_CLIENT_ID;
+    const existing = room.presence.get(cleanClientId);
+    if (existing) {
+        existing.lastSeenAt = Date.now();
+    }
+}
+
 function computePresenceStats(room: PlaybackRoom): PresenceStats {
     const values = Array.from(room.presence.values());
     return {
@@ -250,8 +335,13 @@ function computePresenceStats(room: PlaybackRoom): PresenceStats {
 
 function prunePresence(room: PlaybackRoom): boolean {
     const now = Date.now();
+    const activeListenerClients = new Set(room.listeners.values());
     let changed = false;
     for (const [clientId, presence] of room.presence) {
+        if (activeListenerClients.has(clientId)) {
+            presence.lastSeenAt = now;
+            continue;
+        }
         if (now - presence.lastSeenAt > PRESENCE_TTL_MS) {
             room.presence.delete(clientId);
             changed = true;
@@ -277,11 +367,16 @@ export function updateClientPresence(
     const before = computePresenceStats(room);
     const prevHost = room.hostClientId;
     prunePresence(room);
+    const isListening = Boolean(state.listening);
     room.presence.set(cleanClientId, {
         lastSeenAt: Date.now(),
-        listening: Boolean(state.listening),
+        listening: isListening,
         previewOnly: Boolean(state.previewOnly),
     });
+    if (isListening && room.currentSong) {
+        getSession(cleanClientId).currentSong = { ...room.currentSong };
+    }
+    assignInitialRoomHost(room, cleanClientId);
     ensureRoomHost(room, cleanClientId);
     const after = computePresenceStats(room);
     if (
@@ -347,8 +442,12 @@ function publishRoomCurrentSong(
     song.roomStartedAt = status === "playing" ? now - Math.round(position * 1000) : now;
     room.currentSong = { ...song };
     room.ownerClientId = cleanClientId;
-    if (!room.hostClientId) {
-        room.hostClientId = cleanClientId;
+    assignInitialRoomHost(room, cleanClientId);
+    // Keep synced active room listeners aligned on track transitions so previewOnly does not regress to true
+    for (const [memberClientId, presence] of room.presence) {
+        if (presence.listening && memberClientId !== cleanClientId) {
+            getSession(memberClientId).currentSong = { ...room.currentSong };
+        }
     }
     room.status = status;
     room.anchorPositionSec = position;
@@ -401,9 +500,7 @@ export function setRoomMode(
         return { ok: false, status: 400, message: "无效的房间号" };
     }
     const cleanClientId = clientId || DEFAULT_CLIENT_ID;
-    if (!room.hostClientId) {
-        room.hostClientId = cleanClientId;
-    }
+    assignInitialRoomHost(room, cleanClientId);
     if (room.hostClientId !== cleanClientId) {
         return { ok: false, status: 403, message: "仅房主可以切换房间点歌模式" };
     }
@@ -421,6 +518,20 @@ export function takeoverRoomHost(
         return { ok: false, status: 400, message: "无效的房间号" };
     }
     const cleanClientId = clientId || DEFAULT_CLIENT_ID;
+    prunePresence(room);
+    if (
+        room.mode === "host-only" &&
+        room.hostClientId &&
+        room.hostClientId !== cleanClientId &&
+        room.creatorClientId !== cleanClientId
+    ) {
+        const hasHostPresence = room.presence.has(room.hostClientId);
+        const hasHostListener = Array.from(room.listeners.values()).includes(room.hostClientId);
+        if (hasHostPresence || hasHostListener) {
+            return { ok: false, status: 403, message: "仅房主控制模式下无法接管在线房主" };
+        }
+    }
+    assignInitialRoomHost(room, cleanClientId);
     room.hostClientId = cleanClientId;
     if (room.currentSong) {
         room.ownerClientId = cleanClientId;
@@ -442,9 +553,7 @@ export function enqueueRoomSong(
         return { ok: false, status: 400, message: "无效的房间号" };
     }
     const cleanClientId = clientId || DEFAULT_CLIENT_ID;
-    if (!room.hostClientId) {
-        room.hostClientId = cleanClientId;
-    }
+    assignInitialRoomHost(room, cleanClientId);
     const isHost = room.hostClientId === cleanClientId;
     if (room.mode === "host-only" && !isHost) {
         return { ok: false, status: 403, message: "当前房间为仅房主点歌模式" };
@@ -624,9 +733,7 @@ export async function resolveDirectPlayback(
     if (normalizedRoomId) {
         const room = getRoom(normalizedRoomId, true);
         if (room) {
-            if (!room.hostClientId) {
-                room.hostClientId = cleanClientId;
-            }
+            assignInitialRoomHost(room, cleanClientId);
             if (room.mode === "host-only" && room.hostClientId !== cleanClientId) {
                 return {
                     ok: false,

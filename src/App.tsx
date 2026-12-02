@@ -1,14 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Music, Library, X, Settings, Radio } from 'lucide-react';
+import { Music, Library, X, Settings, Radio, Loader2 } from 'lucide-react';
 import { useStore } from './store';
 import Player from './components/Player';
-import MusicPanel from './components/MusicPanel';
-import OfflineLibrary from './components/OfflineLibrary';
-import CookieDialog from './components/dialogs/CookieDialog';
-import YouTubeAuthDialog, { type YouTubeAuthStatus } from './components/dialogs/YouTubeAuthDialog';
-import AudioSourceSettings from './components/AudioSourceSettings';
+import type { YouTubeAuthStatus } from './components/dialogs/YouTubeAuthDialog';
 import { extractQQMusicUin } from './utils/qqMusicCookie';
+
+const MusicPanel = lazy(() => import('./components/MusicPanel'));
+const OfflineLibrary = lazy(() => import('./components/OfflineLibrary'));
+const CookieDialog = lazy(() => import('./components/dialogs/CookieDialog'));
+const YouTubeAuthDialog = lazy(() => import('./components/dialogs/YouTubeAuthDialog'));
+const AudioSourceSettings = lazy(() => import('./components/AudioSourceSettings'));
 
 type Tab = 'player' | 'library' | 'panel';
 
@@ -140,14 +142,18 @@ export default function App() {
                 <h2 className="text-xl font-medium tracking-tight">电台</h2>
               </header>
               <div className="flex-1 overflow-hidden">
-                <MusicPanel isHost={!!cookie} />
+                <Suspense fallback={<div className="h-full flex items-center justify-center text-md-on-surface-variant"><Loader2 className="w-6 h-6 animate-spin" /></div>}>
+                  <MusicPanel isHost={!!cookie} />
+                </Suspense>
               </div>
             </motion.div>
           )}
 
           {tab === 'library' && (
             <motion.div key="library" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex-1 min-h-0 bg-transparent">
-              <OfflineLibrary isOpen={true} onClose={() => setTab('player')} />
+              <Suspense fallback={<div className="h-full flex items-center justify-center text-md-on-surface-variant"><Loader2 className="w-6 h-6 animate-spin" /></div>}>
+                <OfflineLibrary isOpen={true} onClose={() => setTab('player')} />
+              </Suspense>
             </motion.div>
           )}
         </AnimatePresence>
@@ -259,20 +265,30 @@ export default function App() {
                 </div>
 
                 {/* Audio Source Priority */}
-                <AudioSourceSettings isOpen={showSettings} />
+                <Suspense fallback={null}>
+                  <AudioSourceSettings isOpen={showSettings} />
+                </Suspense>
               </div>
             </motion.div>
           </>
         )}
       </AnimatePresence>
 
-      <CookieDialog isOpen={showCookie} onClose={() => setShowCookie(false)} />
-      <YouTubeAuthDialog
-        isOpen={showYouTubeAuth}
-        onClose={() => setShowYouTubeAuth(false)}
-        authStatus={ytAuthStatus}
-        onUpdated={(status) => setYtAuthStatus(status)}
-      />
+      {showCookie && (
+        <Suspense fallback={null}>
+          <CookieDialog isOpen={showCookie} onClose={() => setShowCookie(false)} />
+        </Suspense>
+      )}
+      {showYouTubeAuth && (
+        <Suspense fallback={null}>
+          <YouTubeAuthDialog
+            isOpen={showYouTubeAuth}
+            onClose={() => setShowYouTubeAuth(false)}
+            authStatus={ytAuthStatus}
+            onUpdated={(status) => setYtAuthStatus(status)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

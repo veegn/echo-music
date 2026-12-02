@@ -10,6 +10,7 @@ process.env.ECHO_MUSIC_STORAGE_DIR = isolatedStorageDir;
 import {
     clearYouTubeCookies,
     getYouTubeAuthStatus,
+    invalidateCachedYouTubeStream,
     normalizeYouTubeCookiesInput,
     parseDurationText,
     parseYtmSearchResponse,
@@ -19,6 +20,7 @@ import {
     scoreYouTubeCandidate,
     setYouTubeMusicTestOverrides,
     testYouTubeAuthConnection,
+    youtubeAudioSourceProvider,
 } from "../services/youtube-music.service.js";
 
 describe("youtube-music.service", () => {
@@ -303,5 +305,57 @@ describe("youtube-music.service", () => {
         assert.equal(second.ok, true);
         assert.equal(invocations.length, 3);
         assert.equal(invocations[2].includes("--js-runtimes"), false);
+    });
+
+    it("self-heals expired proxy streams using remembered track metadata without client headers", async () => {
+        let resolveCount = 0;
+        let seenCacheDir = "";
+        setYouTubeMusicTestOverrides({
+            config: { enabled: true, preferYtmSearch: true },
+            searchInnerTube: async () => [
+                {
+                    videoId: "yt-heal-1",
+                    title: "Self Heal Song",
+                    artists: "Heal Artist",
+                    durationSec: 195,
+                    isYtmSong: true,
+                    rankIndex: 0,
+                },
+            ],
+            execYtDlp: async (args) => {
+                resolveCount += 1;
+                const cacheIdx = args.indexOf("--cache-dir");
+                seenCacheDir = cacheIdx >= 0 ? args[cacheIdx + 1] : "";
+                return JSON.stringify({
+                    id: "yt-heal-1",
+                    title: "Self Heal Song",
+                    artist: "Heal Artist",
+                    duration: 195,
+                    ext: "m4a",
+                    url: `https://example.googlevideo.com/videoplayback?seq=${resolveCount}`,
+                });
+            },
+        });
+
+        const initial = await resolveYouTubeAudio({
+            songmid: "qq-heal-mid",
+            songname: "Self Heal Song",
+            singer: "Heal Artist",
+            interval: 195,
+        });
+        assert.equal(initial.ok, true);
+        assert.ok(seenCacheDir.endsWith("yt-dlp-cache"));
+
+        // Simulate stream cache expiry or 403 invalidation followed by raw <audio> GET with only songmid
+        invalidateCachedYouTubeStream("qq-heal-mid");
+        const proxyRefreshed = await youtubeAudioSourceProvider.resolveProxyStream!(
+            { songmid: "qq-heal-mid" },
+            { forceRefresh: true },
+        );
+        assert.equal(proxyRefreshed.ok, true);
+        if (proxyRefreshed.ok) {
+            assert.equal(proxyRefreshed.stream.url, "https://example.googlevideo.com/videoplayback?seq=2");
+        }
+        assert.equal(resolveCount, 2);
     });
 });

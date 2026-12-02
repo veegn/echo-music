@@ -9,6 +9,7 @@ import { config, resolveStoragePaths } from "../config.js";
 import { Song } from "../types.js";
 import { logError, logInfo, logWarn } from "../logger.js";
 import * as qqMusicService from "./qqmusic.service.js";
+import { withNetworkRetry } from "./qqmusic-upstream.js";
 import * as objectStorage from "./object-storage.service.js";
 
 const TAG = "MusicCacheService";
@@ -650,34 +651,38 @@ async function downloadFile(
     targetPath: string,
     headers?: Record<string, string>,
 ): Promise<number> {
-    const response = await axios.get(sourceUrl, {
-        responseType: "stream",
-        timeout: config.api.qqMusicTimeoutMs,
-        maxRedirects: config.api.maxRedirects,
-        ...(headers && Object.keys(headers).length > 0 ? { headers } : {}),
-    });
-
     await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
-    const tmpPath = `${targetPath}.tmp`;
-    try {
-        await streamPipeline(response.data, fs.createWriteStream(tmpPath));
-        fs.renameSync(tmpPath, targetPath);
-        return fs.statSync(targetPath).size;
-    } catch (error) {
-        if (fs.existsSync(tmpPath)) {
-            fs.unlinkSync(tmpPath);
+    return withNetworkRetry(async () => {
+        const response = await axios.get(sourceUrl, {
+            responseType: "stream",
+            timeout: config.api.qqMusicTimeoutMs,
+            maxRedirects: config.api.maxRedirects,
+            ...(headers && Object.keys(headers).length > 0 ? { headers } : {}),
+        });
+
+        const tmpPath = `${targetPath}.tmp`;
+        try {
+            await streamPipeline(response.data, fs.createWriteStream(tmpPath));
+            fs.renameSync(tmpPath, targetPath);
+            return fs.statSync(targetPath).size;
+        } catch (error) {
+            if (fs.existsSync(tmpPath)) {
+                fs.unlinkSync(tmpPath);
+            }
+            throw error;
         }
-        throw error;
-    }
+    }, 2);
 }
 
 async function downloadBuffer(sourceUrl: string): Promise<Buffer> {
-    const response = await axios.get<ArrayBuffer>(sourceUrl, {
-        responseType: "arraybuffer",
-        timeout: config.api.qqMusicTimeoutMs,
-        maxRedirects: config.api.maxRedirects,
-    });
-    return Buffer.from(response.data);
+    return withNetworkRetry(async () => {
+        const response = await axios.get<ArrayBuffer>(sourceUrl, {
+            responseType: "arraybuffer",
+            timeout: config.api.qqMusicTimeoutMs,
+            maxRedirects: config.api.maxRedirects,
+        });
+        return Buffer.from(response.data);
+    }, 2);
 }
 
 function getDirectorySize(dir: string): number {

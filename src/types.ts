@@ -1,7 +1,8 @@
-/** Lyric line with timestamp */
+/** Lyric line with timestamp and optional bilingual translation */
 export interface LyricLine {
     time: number;
     text: string;
+    trans?: string;
 }
 
 /** Singer can be a string, an array of { name: string }, or unknown from QQ Music API */

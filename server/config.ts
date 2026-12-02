@@ -1,4 +1,5 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 
 // Load .env without overriding explicitly provided environment variables (e.g. tests or container env).
@@ -143,7 +144,16 @@ export function readAudioSourcesConfig(): AudioSourcesConfig {
             proxy: (process.env.ECHO_MUSIC_YOUTUBE_PROXY || "").trim(),
             timeoutMs: Math.max(5000, Number(process.env.ECHO_MUSIC_YOUTUBE_TIMEOUT_MS || 20000) || 20000),
             preferYtmSearch: parseBool(process.env.ECHO_MUSIC_YOUTUBE_PREFER_YTM_SEARCH, true),
-            maxConcurrent: Math.max(1, Math.min(4, Number(process.env.ECHO_MUSIC_YOUTUBE_MAX_CONCURRENT || 2) || 2)),
+            maxConcurrent: Math.max(
+                1,
+                Math.min(
+                    4,
+                    Number(
+                        process.env.ECHO_MUSIC_YOUTUBE_MAX_CONCURRENT ||
+                        (os.totalmem() < 1200 * 1024 * 1024 ? 1 : 2),
+                    ) || 1,
+                ),
+            ),
         },
     };
 }

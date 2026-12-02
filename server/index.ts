@@ -40,9 +40,24 @@ async function startServer(): Promise<void> {
         app.use(vite.middlewares);
         logInfo(TAG, "Mounted Vite middleware for development mode");
     } else {
-        app.use(express.static("dist"));
-        const indexPath = path.join(process.cwd(), "dist", "index.html");
+        const distDir = path.join(process.cwd(), "dist");
+        app.use(
+            "/assets",
+            express.static(path.join(distDir, "assets"), {
+                maxAge: "365d",
+                immutable: true,
+                fallthrough: false,
+            }),
+        );
+        app.use(
+            express.static(distDir, {
+                maxAge: "1h",
+                index: false,
+            }),
+        );
+        const indexPath = path.join(distDir, "index.html");
         app.get(/^(?!\/api).*/, (_req, res) => {
+            res.setHeader("Cache-Control", "no-cache");
             res.sendFile(indexPath);
         });
         logInfo(TAG, "Serving static files from dist in production mode");

@@ -37,9 +37,39 @@ const httpClient = axios.create({
     withCredentials: true,
     timeout: Math.min(config.api.qqMusicTimeoutMs, 15000),
     responseType: "json",
-    httpAgent: new http.Agent({ keepAlive: true }),
-    httpsAgent: new https.Agent({ keepAlive: true }),
+    httpAgent: new http.Agent({ keepAlive: true, keepAliveMsecs: 10000, maxSockets: 32, scheduling: "lifo" }),
+    httpsAgent: new https.Agent({ keepAlive: true, keepAliveMsecs: 10000, maxSockets: 32, scheduling: "lifo" }),
 });
+
+const RETRYABLE_NET_CODE_RE = /^(ECONNRESET|ETIMEDOUT|ECONNABORTED|EPIPE|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|UND_ERR_SOCKET)$/i;
+
+export function isRetryableNetworkError(err: any): boolean {
+    if (!err) return false;
+    const code = String(err?.code || err?.cause?.code || "");
+    if (RETRYABLE_NET_CODE_RE.test(code)) return true;
+    const msg = String(err?.message || err?.cause?.message || "");
+    return /ECONNRESET|socket hang up|TLS connection.*closed|Client network socket disconnected/i.test(msg);
+}
+
+export async function withNetworkRetry<T>(
+    fn: () => Promise<T>,
+    maxRetries = 2,
+    baseDelayMs = 220,
+): Promise<T> {
+    let attempt = 0;
+    while (true) {
+        try {
+            return await fn();
+        } catch (err) {
+            if (attempt >= maxRetries || !isRetryableNetworkError(err)) {
+                throw err;
+            }
+            attempt += 1;
+            const delay = baseDelayMs * attempt;
+            await new Promise((resolve) => setTimeout(resolve, delay));
+        }
+    }
+}
 
 type MusicuModuleRequest = {
     module: string;
@@ -71,12 +101,16 @@ function sendRequest<T = any>(
         "User-Agent": DEFAULT_UA,
         ...(options.headers as Record<string, string> | undefined),
     };
-    return httpClient.request<T>({
-        ...options,
-        url,
-        method,
-        headers,
-    });
+    return withNetworkRetry(
+        () =>
+            httpClient.request<T>({
+                ...options,
+                url,
+                method,
+                headers,
+            }),
+        1,
+    );
 }
 
 function requestC(

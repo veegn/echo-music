@@ -125,6 +125,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
   const [showJoinInput, setShowJoinInput] = useState(false);
   const [roomInput, setRoomInput] = useState('');
   const [copiedRoomLink, setCopiedRoomLink] = useState(false);
+  const [lyricsHasLines, setLyricsHasLines] = useState(false);
   const playRequestSeq = useRef(0);
   const resolvingPlayRef = useRef(false);
   const pendingSeekRef = useRef<number | null>(null);
@@ -142,6 +143,9 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
   useEffect(() => {
     setDuration(0);
     setCurrentTime(0);
+    if (!currentSong?.songmid) {
+      setLyricsHasLines(false);
+    }
   }, [currentSong?.songmid]);
 
   // ── 播放状态与逻辑 Hooks ──
@@ -426,6 +430,9 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
     roomId, roomPreviewOnly, roomState, seekTo, setCurrentTime, setPlaybackRate,
   ]);
 
+  const roomListeningFlag = Boolean(playUrl && isPlaying && !isDetached);
+  const roomPreviewFlag = Boolean(currentSong && roomPreviewOnly);
+
   useEffect(() => {
     if (!roomId) return;
 
@@ -439,8 +446,8 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
             'X-Echo-Room-Id': roomId,
           },
           body: JSON.stringify({
-            listening: Boolean(playUrl && isPlaying && !isDetached),
-            previewOnly: Boolean(currentSong && roomPreviewOnly),
+            listening: roomListeningFlag,
+            previewOnly: roomPreviewFlag,
           }),
         });
         const data = await res.json();
@@ -456,10 +463,11 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
       }
     };
 
-    reportPresence();
-    const t = setInterval(reportPresence, 10000);
+    // Report immediately when state flags change; SSE keeps online presence alive so backup interval stays sparse
+    void reportPresence();
+    const t = setInterval(reportPresence, 45000);
     return () => clearInterval(t);
-  }, [clientId, currentSong?.songmid, isDetached, isPlaying, playUrl, roomId, roomPreviewOnly]);
+  }, [clientId, roomId, roomListeningFlag, roomPreviewFlag]);
 
   // ── 核心播放控制 actions ──
   const playSong = useCallback(async (song: SongInfo, overrideRoomId?: string) => {
@@ -1008,8 +1016,25 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
     }
   }, [audioRef, roomId, roomState, setPlaybackRate, showToast, syncRoomPlayback]);
 
+  const handleLyricSeek = useCallback((targetTime: number) => {
+    if (resolvingPlay) return;
+    seekTo(targetTime);
+    if (!roomId || isDetachedRef.current) return;
+    if (roomState && !roomState.isHost) {
+      setIsDetached(true);
+      setPlaybackRate(1);
+      showToast('已自由跳转进度，点击“回到同步”恢复房间同步', 'info');
+      return;
+    }
+    if (roomState?.isHost) {
+      void syncRoomPlayback('seek', targetTime);
+    }
+  }, [resolvingPlay, roomId, roomState, seekTo, setPlaybackRate, showToast, syncRoomPlayback]);
+
   const showMiniPlayer = activeTab !== 'player' && !!currentSong;
   const audioSourceMeta = getAudioSourceMeta(currentSong);
+  // Hibernate background particle RAF whenever the center-stage particle visualizer is active
+  const backgroundParticlesActive = activeTab === 'player' && Boolean(currentSong && lyricsHasLines);
 
   return (
     <div className={`flex flex-col min-h-0 overflow-hidden bg-transparent text-md-on-surface transition-all duration-300 ${
@@ -1033,9 +1058,11 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
         />
         <MusicLightParticles
           variant="background"
-          active={activeTab === 'player'}
+          active={backgroundParticlesActive}
           isPlaying={isPlaying}
           seedKey={currentSong?.songmid || 'idle'}
+          audioRef={audioRef}
+          audioSrc={playUrl}
           subscribeTime={subscribeTime}
           className="absolute inset-0"
         />
@@ -1122,7 +1149,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                       {roomState.mode === 'host-only' ? <Lock className="w-3.5 h-3.5 text-amber-300" /> : <Unlock className="w-3.5 h-3.5 text-md-primary" />}
                       {roomState.mode === 'host-only' ? '仅房主控制' : '全员可点'}
                     </button>
-                  ) : roomState && (
+                  ) : roomState && roomState.canTakeover !== false && (
                     <button
                       onClick={() => void handleTakeover()}
                       title="接管当前房间房主权限"
@@ -1449,6 +1476,11 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                   subscribeTime={subscribeTime}
                   active={activeTab === 'player'}
                   isPlaying={isPlaying}
+                  audioRef={audioRef}
+                  audioSrc={playUrl}
+                  canSeek={!resolvingPlay && Boolean(playUrl)}
+                  onSeek={handleLyricSeek}
+                  onLyricsPresenceChange={setLyricsHasLines}
                 />
               ) : (
                 <div className="relative h-full w-full flex items-center justify-center overflow-hidden">

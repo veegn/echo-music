@@ -1,65 +1,47 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
 import { LyricLine } from '../types';
+import { findActiveLyricIndex, mergeBilingualLyrics, parseLyrics } from '../utils/lyrics';
 import MusicLightParticles from './MusicLightParticles';
 
-function parseLyrics(lrc: string): LyricLine[] {
-  if (!lrc) return [];
-  const lines = lrc.split('\n');
-  const result: LyricLine[] = [];
-  const timeReg = /\[(\d{2}):(\d{2})(?:\.(\d{2,3}))?\]/;
-
-  for (const line of lines) {
-    const match = timeReg.exec(line);
-    if (match) {
-      const minutes = parseInt(match[1], 10);
-      const seconds = parseInt(match[2], 10);
-      const milliseconds = match[3] ? parseInt(match[3].padEnd(3, '0'), 10) : 0;
-      const time = minutes * 60 + seconds + milliseconds / 1000;
-      const text = line.replace(timeReg, '').trim();
-      if (text) {
-        result.push({ time, text });
-      }
-    }
-  }
-  return result;
-}
-
-function findActiveLyricIndex(lyrics: LyricLine[], time: number): number {
-  if (lyrics.length === 0 || time < lyrics[0].time) return -1;
-  let low = 0;
-  let high = lyrics.length - 1;
-  let ans = -1;
-  while (low <= high) {
-    const mid = (low + high) >> 1;
-    if (lyrics[mid].time <= time) {
-      ans = mid;
-      low = mid + 1;
-    } else {
-      high = mid - 1;
-    }
-  }
-  return ans;
-}
+export { mergeBilingualLyrics, parseLyrics };
 
 interface LyricsProps {
   songmid: string;
   subscribeTime: (listener: (time: number) => void) => () => void;
   active?: boolean;
   isPlaying?: boolean;
+  audioRef?: React.RefObject<HTMLAudioElement | null>;
+  audioSrc?: string;
+  canSeek?: boolean;
+  onSeek?: (time: number) => void;
+  onLyricsPresenceChange?: (hasLyrics: boolean) => void;
 }
 
-const Lyrics = memo(function Lyrics({ songmid, subscribeTime, active = true, isPlaying = false }: LyricsProps) {
+const Lyrics = memo(function Lyrics({
+  songmid,
+  subscribeTime,
+  active = true,
+  isPlaying = false,
+  audioRef,
+  audioSrc,
+  canSeek = false,
+  onSeek,
+  onLyricsPresenceChange,
+}: LyricsProps) {
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const [loading, setLoading] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const lyricsRef = useRef<LyricLine[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const presenceCallbackRef = useRef(onLyricsPresenceChange);
+  presenceCallbackRef.current = onLyricsPresenceChange;
 
   useEffect(() => {
     lyricsRef.current = lyrics;
     setActiveIndex(-1);
-  }, [lyrics]);
+    presenceCallbackRef.current?.(!loading && lyrics.length > 0);
+  }, [loading, lyrics]);
 
   useEffect(() => {
     if (!songmid) {
@@ -71,13 +53,13 @@ const Lyrics = memo(function Lyrics({ songmid, subscribeTime, active = true, isP
     fetch(`/api/offline-library/lyrics/${encodeURIComponent(songmid)}`)
       .then((res) => {
         if (!res.ok || !res.headers.get('content-type')?.includes('application/json')) {
-          return { lyric: '' };
+          return { lyric: '', trans: '' };
         }
         return res.json();
       })
       .then((data) => {
         if (cancelled) return;
-        setLyrics(data.lyric ? parseLyrics(data.lyric) : []);
+        setLyrics(data?.lyric ? mergeBilingualLyrics(String(data.lyric), data?.trans ? String(data.trans) : '') : []);
       })
       .catch((err) => {
         if (!cancelled) console.error('[Lyrics] 歌词加载失败:', err);
@@ -121,6 +103,8 @@ const Lyrics = memo(function Lyrics({ songmid, subscribeTime, active = true, isP
           active={active}
           isPlaying={isPlaying}
           seedKey={songmid || 'loading'}
+          audioRef={audioRef}
+          audioSrc={audioSrc}
           subscribeTime={subscribeTime}
           className="absolute inset-0"
         />
@@ -141,6 +125,8 @@ const Lyrics = memo(function Lyrics({ songmid, subscribeTime, active = true, isP
           active={active}
           isPlaying={isPlaying}
           seedKey={songmid || 'empty'}
+          audioRef={audioRef}
+          audioSrc={audioSrc}
           subscribeTime={subscribeTime}
           className="absolute inset-0"
         />
@@ -158,6 +144,8 @@ const Lyrics = memo(function Lyrics({ songmid, subscribeTime, active = true, isP
     );
   }
 
+  const interactiveSeek = Boolean(canSeek && onSeek);
+
   return (
     <div
       className="h-full w-full px-3 sm:px-6 relative group overflow-hidden"
@@ -173,18 +161,36 @@ const Lyrics = memo(function Lyrics({ songmid, subscribeTime, active = true, isP
       >
         <style>{`.lyrics-container::-webkit-scrollbar { display: none; }`}</style>
         <div className="py-24 sm:py-28 lg:py-36 space-y-4 sm:space-y-5 text-center lyrics-container px-2" ref={scrollRef}>
-          {lyrics.map((line, i) => (
-            <div
-              key={i}
-              className={`transition-colors transition-transform duration-300 ease-out select-none leading-relaxed break-words ${
-                i === activeIndex
-                  ? 'text-md-primary font-bold text-[19px] sm:text-[22px] lg:text-[24px] scale-[1.04] opacity-100'
-                  : 'text-md-on-surface-variant text-[14px] sm:text-[15px] lg:text-[16px] opacity-40'
-              }`}
-            >
-              {line.text}
-            </div>
-          ))}
+          {lyrics.map((line, i) => {
+            const isCurrent = i === activeIndex;
+            return (
+              <div
+                key={`${line.time}-${i}`}
+                onClick={interactiveSeek ? () => onSeek?.(line.time) : undefined}
+                title={interactiveSeek ? '点击跳转至此句播放' : undefined}
+                className={`transition-all duration-300 ease-out select-none leading-relaxed break-words rounded-xl px-2 py-0.5 ${
+                  interactiveSeek ? 'cursor-pointer hover:bg-white/[0.03]' : ''
+                } ${
+                  isCurrent
+                    ? 'text-md-primary font-bold text-[19px] sm:text-[22px] lg:text-[24px] scale-[1.04] opacity-100'
+                    : 'text-md-on-surface-variant text-[14px] sm:text-[15px] lg:text-[16px] opacity-40 hover:opacity-75'
+                }`}
+              >
+                <div>{line.text}</div>
+                {line.trans && (
+                  <div
+                    className={`mt-1 font-normal leading-snug ${
+                      isCurrent
+                        ? 'text-[13px] sm:text-[14px] lg:text-[15px] text-md-primary/80'
+                        : 'text-[12px] sm:text-[13px] text-md-on-surface-variant/75'
+                    }`}
+                  >
+                    {line.trans}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>

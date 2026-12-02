@@ -44,7 +44,7 @@ function buildStatusPayload(clientId: string, roomId = "") {
         return {
             clientId,
             roomId: "",
-            currentSong: ownSong,
+            currentSong: playbackService.toPublicSong(ownSong),
             playing: Boolean(ownSong?.playUrl),
             previewOnly: false,
             roomSeq: 0,
@@ -67,7 +67,7 @@ function buildStatusPayload(clientId: string, roomId = "") {
     return {
         clientId,
         roomId,
-        currentSong: roomSong,
+        currentSong: playbackService.toPublicSong(roomSong),
         playing: isOwnRoomSong && (room?.status ?? "playing") === "playing",
         previewOnly: !isOwnRoomSong && !!roomSong,
         roomSeq: roomSong?.roomSeq ?? 0,
@@ -76,6 +76,31 @@ function buildStatusPayload(clientId: string, roomId = "") {
         presence: playbackService.getPresenceStats(roomId),
         room,
     };
+}
+
+function scheduleBackgroundCacheSong(
+    clientId: string,
+    roomId: string,
+    rawSong: any,
+    resolvedSong: ReturnType<typeof playbackService.getCurrentSong>,
+    cacheOptions?: playbackService.CachePlaybackOptions,
+): void {
+    const sourceUrl = resolvedSong?.sourceUrl;
+    if (!sourceUrl || resolvedSong?.playQuality === "local-cache") {
+        return;
+    }
+    const targetMid = String(resolvedSong?.songmid || rawSong?.songmid || "");
+    const isProxyStream = Boolean(resolvedSong?.playUrl?.startsWith("/api/player/stream/"));
+    const delayMs = isProxyStream ? 4500 : 1200;
+
+    setTimeout(() => {
+        const stillPlayingOnClient = playbackService.getCurrentSong(clientId)?.songmid === targetMid;
+        const stillPlayingInRoom = Boolean(roomId && playbackService.getRoomCurrentSong(roomId)?.songmid === targetMid);
+        if (!stillPlayingOnClient && !stillPlayingInRoom) {
+            return;
+        }
+        playbackService.cacheSong(rawSong, sourceUrl, cacheOptions);
+    }, delayMs).unref();
 }
 
 export default function createPlayerRouter(): Router {
@@ -135,6 +160,9 @@ export default function createPlayerRouter(): Router {
             ? playbackService.subscribeRoomEvents(roomId, sendStatus, clientId)
             : () => {};
         const keepAlive = setInterval(() => {
+            if (roomId) {
+                playbackService.touchRoomClientPresence(roomId, clientId);
+            }
             res.write(`event: ping\n`);
             res.write(`data: ${JSON.stringify({ serverTime: Date.now() })}\n\n`);
         }, 25000);
@@ -164,11 +192,12 @@ export default function createPlayerRouter(): Router {
             !Number.isFinite(initialPositionSec) || initialPositionSec <= 0
         ) {
             if (playbackService.isCurrentSong(clientId, String(song.songmid), roomId) && !roomId) {
+                const current = playbackService.getCurrentSong(clientId);
                 res.json({
                     clientId,
                     roomId,
-                    playUrl: playbackService.getCurrentSong(clientId)?.playUrl,
-                    song: playbackService.getCurrentSong(clientId),
+                    playUrl: current?.playUrl,
+                    song: playbackService.toPublicSong(current),
                     reused: true,
                     room: null,
                 });
@@ -189,7 +218,7 @@ export default function createPlayerRouter(): Router {
                         roomId,
                         pending: true,
                         superseded: true,
-                        song: playbackService.getCurrentSong(clientId),
+                        song: playbackService.toPublicSong(playbackService.getCurrentSong(clientId)),
                     });
                     return;
                 }
@@ -206,23 +235,21 @@ export default function createPlayerRouter(): Router {
                     roomId,
                     error: result.message || "Failed to resolve playback URL",
                     playable: false,
-                    song: playbackService.getCurrentSong(clientId),
+                    song: playbackService.toPublicSong(playbackService.getCurrentSong(clientId)),
                 });
                 return;
             }
 
+            const currentResolved = playbackService.getCurrentSong(clientId);
             res.json({
                 clientId,
                 roomId,
                 playUrl: result.playUrl,
-                song: playbackService.getCurrentSong(clientId),
+                song: playbackService.toPublicSong(currentResolved),
                 room: roomId ? playbackService.getRoomSnapshot(roomId, clientId) : null,
             });
 
-            const sourceUrl = playbackService.getCurrentSong(clientId)?.sourceUrl;
-            if (sourceUrl && playbackService.getCurrentSong(clientId)?.playQuality !== "local-cache") {
-                playbackService.cacheSong(song, sourceUrl, result.cacheOptions);
-            }
+            scheduleBackgroundCacheSong(clientId, roomId, song, currentResolved, result.cacheOptions);
         } catch (err) {
             logInfo(TAG, "Failed to play song", {
                 songmid: song.songmid,
@@ -312,17 +339,15 @@ export default function createPlayerRouter(): Router {
                     });
                     return;
                 }
+                const currentResolved = playbackService.getCurrentSong(clientId);
                 res.json({
                     success: true,
                     startedImmediately: true,
                     playUrl: playResult.playUrl,
-                    song: playbackService.getCurrentSong(clientId),
+                    song: playbackService.toPublicSong(currentResolved),
                     room: playbackService.getRoomSnapshot(roomId, clientId),
                 });
-                const sourceUrl = playbackService.getCurrentSong(clientId)?.sourceUrl;
-                if (sourceUrl && playbackService.getCurrentSong(clientId)?.playQuality !== "local-cache") {
-                    playbackService.cacheSong(song, sourceUrl, playResult.cacheOptions);
-                }
+                scheduleBackgroundCacheSong(clientId, roomId, song, currentResolved, playResult.cacheOptions);
                 return;
             }
 
@@ -391,19 +416,17 @@ export default function createPlayerRouter(): Router {
             return;
         }
 
+        const currentResolved = playbackService.getCurrentSong(clientId);
         res.json({
             empty: false,
             clientId,
             roomId,
             playUrl: result.playUrl,
-            song: playbackService.getCurrentSong(clientId),
+            song: playbackService.toPublicSong(currentResolved),
             room: playbackService.getRoomSnapshot(roomId, clientId),
         });
 
-        const sourceUrl = playbackService.getCurrentSong(clientId)?.sourceUrl;
-        if (sourceUrl && playbackService.getCurrentSong(clientId)?.playQuality !== "local-cache") {
-            playbackService.cacheSong(shifted.track, sourceUrl, result.cacheOptions);
-        }
+        scheduleBackgroundCacheSong(clientId, roomId, shifted.track, currentResolved, result.cacheOptions);
     }));
 
     router.get("/sources", (_req: Request, res: Response) => {
@@ -489,7 +512,8 @@ export default function createPlayerRouter(): Router {
         const sessionSong = playbackService.getCurrentSong(clientId);
         const roomSong = roomId ? playbackService.getRoomCurrentSong(roomId) : null;
         const matchedMeta = (sessionSong?.songmid === songmid ? sessionSong : null)
-            || (roomSong?.songmid === songmid ? roomSong : null);
+            || (roomSong?.songmid === songmid ? roomSong : null)
+            || playbackService.findSongMetadataByMid(songmid);
 
         const songQuery = {
             songmid,

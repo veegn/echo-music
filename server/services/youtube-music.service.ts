@@ -94,6 +94,14 @@ export interface YouTubeMusicTestOverrides {
 const resolvedStreamCache = createExpiringStreamCache<ResolvedYouTubeAudio>(RESOLVED_STREAM_TTL_MS);
 const singleFlightResolves = createSingleFlightMap<YouTubeMusicResolveResult>();
 const runWithYtDlpLimit = createConcurrencyLimiter(() => getEffectiveConfig().maxConcurrent);
+const MAX_KNOWN_TRACK_META = 500;
+const knownTrackMetaCache = new Map<string, YouTubeSearchTarget>();
+let authTestInflight: Promise<{
+    ok: boolean;
+    reason?: "disabled" | "unavailable" | "bot_check" | "failed";
+    message: string;
+    auth: YouTubeAuthStatus;
+}> | null = null;
 let botCheckCooldownUntil = 0;
 let ytdlpMissingLogged = false;
 let ytdlpSupportsJsRuntimes = true;
@@ -103,13 +111,36 @@ export function setYouTubeMusicTestOverrides(overrides: YouTubeMusicTestOverride
     testOverrides = overrides;
     resolvedStreamCache.clear();
     singleFlightResolves.clear();
+    knownTrackMetaCache.clear();
+    authTestInflight = null;
     botCheckCooldownUntil = 0;
     ytdlpMissingLogged = false;
     ytdlpSupportsJsRuntimes = true;
 }
 
+function rememberTrackMeta(songmid: string, target: YouTubeSearchTarget): void {
+    if (!songmid || !target.songname) return;
+    if (knownTrackMetaCache.has(songmid)) {
+        knownTrackMetaCache.delete(songmid);
+    } else if (knownTrackMetaCache.size >= MAX_KNOWN_TRACK_META) {
+        const oldestKey = knownTrackMetaCache.keys().next().value;
+        if (oldestKey) knownTrackMetaCache.delete(oldestKey);
+    }
+    knownTrackMetaCache.set(songmid, {
+        songmid,
+        songname: target.songname,
+        singer: target.singer || "",
+        albumname: target.albumname,
+        interval: target.interval,
+    });
+}
+
 function getManagedCookiesFilePath(): string {
     return path.join(resolveStoragePaths().baseDir, "youtube-cookies.txt");
+}
+
+function getYtDlpCacheDir(): string {
+    return path.join(resolveStoragePaths().baseDir, "yt-dlp-cache");
 }
 
 function getEffectiveConfig(): YouTubeMusicConfig {
@@ -312,59 +343,69 @@ export async function testYouTubeAuthConnection(): Promise<{
     message: string;
     auth: YouTubeAuthStatus;
 }> {
-    const cfg = getEffectiveConfig();
-    const auth = getYouTubeAuthStatus();
-    if (!cfg.enabled) {
-        return { ok: false, reason: "disabled", message: "YouTube Music 音源未启用", auth };
+    if (authTestInflight) {
+        return authTestInflight;
     }
 
-    try {
-        await extractStreamByVideoId(
-            "__yt_auth_probe__",
-            {
-                videoId: "dQw4w9WgXcQ",
-                title: "Rick Astley - Never Gonna Give You Up",
-                artists: "Rick Astley",
-                durationSec: 213,
-                isYtmSong: true,
-                rankIndex: 0,
-            },
-            cfg,
-        );
-        botCheckCooldownUntil = 0;
-        return {
-            ok: true,
-            message: auth.configured ? "YouTube 授权有效，可正常提取音频流" : "当前网络无需授权即可正常提取音频流",
-            auth,
-        };
-    } catch (err: any) {
-        const errCode = err?.code;
-        const errMessage = String(err?.stderr || err?.message || err || "");
-        if (errCode === "ENOENT") {
+    authTestInflight = (async () => {
+        const cfg = getEffectiveConfig();
+        const auth = getYouTubeAuthStatus();
+        if (!cfg.enabled) {
+            return { ok: false, reason: "disabled" as const, message: "YouTube Music 音源未启用", auth };
+        }
+
+        try {
+            await extractStreamByVideoId(
+                "__yt_auth_probe__",
+                {
+                    videoId: "dQw4w9WgXcQ",
+                    title: "Rick Astley - Never Gonna Give You Up",
+                    artists: "Rick Astley",
+                    durationSec: 213,
+                    isYtmSong: true,
+                    rankIndex: 0,
+                },
+                cfg,
+            );
+            botCheckCooldownUntil = 0;
             return {
-                ok: false,
-                reason: "unavailable",
-                message: `未检测到 ${cfg.ytdlpBin}，请先安装 yt-dlp`,
+                ok: true,
+                message: auth.configured ? "YouTube 授权有效，可正常提取音频流" : "当前网络无需授权即可正常提取音频流",
                 auth,
             };
-        }
-        if (isBotCheckErrorMessage(errMessage)) {
+        } catch (err: any) {
+            const errCode = err?.code;
+            const errMessage = String(err?.stderr || err?.message || err || "");
+            if (errCode === "ENOENT") {
+                return {
+                    ok: false,
+                    reason: "unavailable" as const,
+                    message: `未检测到 ${cfg.ytdlpBin}，请先安装 yt-dlp`,
+                    auth,
+                };
+            }
+            if (isBotCheckErrorMessage(errMessage)) {
+                return {
+                    ok: false,
+                    reason: "bot_check" as const,
+                    message: auth.configured
+                        ? "当前 Cookie 仍被 YouTube 人机验证拦截，请重新导出最新登录态 Cookie 或检查代理"
+                        : "YouTube 触发了人机验证，请粘贴登录后的 Cookie 纯文本再测试",
+                    auth,
+                };
+            }
             return {
                 ok: false,
-                reason: "bot_check",
-                message: auth.configured
-                    ? "当前 Cookie 仍被 YouTube 人机验证拦截，请重新导出最新登录态 Cookie 或检查代理"
-                    : "YouTube 触发了人机验证，请粘贴登录后的 Cookie 纯文本再测试",
+                reason: "failed" as const,
+                message: errMessage.slice(0, 220) || "YouTube 连通性测试失败",
                 auth,
             };
+        } finally {
+            authTestInflight = null;
         }
-        return {
-            ok: false,
-            reason: "failed",
-            message: errMessage.slice(0, 220) || "YouTube 连通性测试失败",
-            auth,
-        };
-    }
+    })();
+
+    return authTestInflight;
 }
 
 export function isYouTubeMusicEnabled(): boolean {
@@ -523,7 +564,7 @@ function getYtDlpJsRuntimeArg(): string | null {
 }
 
 function buildBaseYtDlpArgs(cfg: YouTubeMusicConfig): string[] {
-    const args: string[] = [];
+    const args: string[] = ["--cache-dir", getYtDlpCacheDir()];
     // yt-dlp only enables deno by default; authenticated YouTube clients require an explicit Node runtime for EJS solving.
     const jsRuntime = getYtDlpJsRuntimeArg();
     if (jsRuntime) {
@@ -559,6 +600,11 @@ async function execYtDlpCommand(args: string[], cfg: YouTubeMusicConfig): Promis
             timeout: cfg.timeoutMs,
             maxBuffer: 8 * 1024 * 1024,
             killSignal: "SIGKILL",
+            env: {
+                ...process.env,
+                // Cap V8 heap for child EJS solver process on low-memory hosts
+                NODE_OPTIONS: "--max-old-space-size=64",
+            },
         });
         return stdout;
     });
@@ -671,6 +717,7 @@ export async function resolveYouTubeAudio(
     }
 
     const songmid = String(target.songmid || "").trim() || `${target.songname}::${target.singer}`;
+    rememberTrackMeta(songmid, target);
     if (!options.forceRefresh) {
         const cached = resolvedStreamCache.get(songmid);
         if (cached) {
@@ -821,17 +868,19 @@ export const youtubeAudioSourceProvider: AudioSourceProvider = {
             }
         }
 
-        if (!song.songname) {
+        const fallbackMeta = knownTrackMetaCache.get(song.songmid);
+        const resolvedSongname = song.songname || fallbackMeta?.songname || "";
+        if (!resolvedSongname) {
             return { ok: false, message: "YouTube Music stream not found or expired" };
         }
 
         const resolved = await resolveYouTubeAudio(
             {
                 songmid: song.songmid,
-                songname: song.songname,
-                singer: song.singer || "",
-                albumname: song.albumname,
-                interval: Number(song.interval || 0) || undefined,
+                songname: resolvedSongname,
+                singer: song.singer || fallbackMeta?.singer || "",
+                albumname: song.albumname || fallbackMeta?.albumname,
+                interval: Number(song.interval || fallbackMeta?.interval || 0) || undefined,
             },
             options,
         );

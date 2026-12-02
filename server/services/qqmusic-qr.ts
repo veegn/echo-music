@@ -1,10 +1,15 @@
 import axios from "axios";
+import https from "https";
 import { logError, logInfo, logWarn } from "../logger.js";
 import {
     extractUin,
     serializeCookieMap,
     summarizeCookie,
 } from "./qqmusic-cookie.js";
+import { isRetryableNetworkError, withNetworkRetry } from "./qqmusic-upstream.js";
+
+const qrHttpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 10000, maxSockets: 16, scheduling: "lifo" });
+const QR_HTTP_TIMEOUT_MS = 12000;
 
 const TAG = "QQMusicQr";
 
@@ -323,10 +328,14 @@ export async function getLoginQrCode(): Promise<{ image: string; qrsig: string }
         cleanupQrContexts();
 
         const xloginUrl = buildPopupLoginUrl();
-        const xloginResponse = await axios.get(xloginUrl, {
-            headers: { "User-Agent": QR_UA, Referer: "https://graph.qq.com/" },
-            validateStatus: (status) => status >= 200 && status < 500,
-        });
+        const xloginResponse = await withNetworkRetry(() =>
+            axios.get(xloginUrl, {
+                timeout: QR_HTTP_TIMEOUT_MS,
+                httpsAgent: qrHttpsAgent,
+                headers: { "User-Agent": QR_UA, Referer: "https://graph.qq.com/" },
+                validateStatus: (status) => status >= 200 && status < 500,
+            }),
+        );
 
         const cookieDict: Record<string, string> = {};
         mergeSetCookies(cookieDict, xloginResponse.headers["set-cookie"]);
@@ -337,15 +346,19 @@ export async function getLoginQrCode(): Promise<{ image: string; qrsig: string }
             `?appid=${QR_APPID}&e=2&l=M&s=3&d=72&v=4&t=${Math.random()}` +
             `&daid=${QR_DAID}&pt_3rd_aid=${QR_THIRD_AID}&u1=${encodeURIComponent(QR_LOGIN_JUMP_URL)}`
         );
-        const qrResponse = await axios.get(qrShowUrl, {
-            responseType: "arraybuffer",
-            headers: {
-                "User-Agent": QR_UA,
-                Referer: xloginUrl,
-                Cookie: buildCookieHeader(cookieDict),
-            },
-            validateStatus: () => true,
-        });
+        const qrResponse = await withNetworkRetry(() =>
+            axios.get(qrShowUrl, {
+                timeout: QR_HTTP_TIMEOUT_MS,
+                httpsAgent: qrHttpsAgent,
+                responseType: "arraybuffer",
+                headers: {
+                    "User-Agent": QR_UA,
+                    Referer: xloginUrl,
+                    Cookie: buildCookieHeader(cookieDict),
+                },
+                validateStatus: () => true,
+            }),
+        );
 
         if (qrResponse.status !== 200) {
             throw new Error(`QR endpoint returned status ${qrResponse.status}`);
@@ -381,12 +394,12 @@ export async function checkQrStatus(
         cleanupQrContexts();
 
         const ctx = qrContextMap.get(qrsig);
-        const xloginUrl = ctx?.xloginUrl || buildPopupLoginUrl();
-        const ptqrtoken = hash33(qrsig);
-
         if (!ctx) {
-            logWarn(TAG, "QR context not found", { qrsig: `${qrsig.slice(0, 10)}...` });
+            logWarn(TAG, "QR context not found or expired", { qrsig: `${qrsig.slice(0, 10)}...` });
+            return { status: 65, message: "二维码已过期，请刷新二维码重试" };
         }
+        const xloginUrl = ctx.xloginUrl || buildPopupLoginUrl();
+        const ptqrtoken = hash33(qrsig);
 
         const query = new URLSearchParams({
             u1: QR_LOGIN_JUMP_URL,
@@ -410,16 +423,22 @@ export async function checkQrStatus(
         }
 
         const requestCookies = { ...(ctx?.cookieDict ?? {}), qrsig };
-        const loginResponse = await axios.get(
-            `https://xui.ptlogin2.qq.com/ssl/ptqrlogin?${query}`,
-            {
-                headers: {
-                    "User-Agent": QR_UA,
-                    Referer: xloginUrl,
-                    Cookie: buildCookieHeader(requestCookies),
-                },
-                validateStatus: () => true,
-            },
+        const loginResponse = await withNetworkRetry(
+            () =>
+                axios.get(
+                    `https://xui.ptlogin2.qq.com/ssl/ptqrlogin?${query}`,
+                    {
+                        timeout: QR_HTTP_TIMEOUT_MS,
+                        httpsAgent: qrHttpsAgent,
+                        headers: {
+                            "User-Agent": QR_UA,
+                            Referer: xloginUrl,
+                            Cookie: buildCookieHeader(requestCookies),
+                        },
+                        validateStatus: () => true,
+                    },
+                ),
+            1,
         );
 
         if (loginResponse.status !== 200) {
@@ -483,16 +502,22 @@ export async function checkQrStatus(
             let current = entryUrl;
             for (let step = 0; step < maxSteps; step += 1) {
                 redirectHistory.push(current);
-                const response = await axios.get(current, {
-                    headers: {
-                        "User-Agent": QR_UA,
-                        Referer: "https://y.qq.com/",
-                        ...BROWSER_HEADERS,
-                        Cookie: buildCookieHeader(cookieDict),
-                    },
-                    maxRedirects: 0,
-                    validateStatus: (status) => status >= 200 && status < 400,
-                });
+                const response = await withNetworkRetry(
+                    () =>
+                        axios.get(current, {
+                            timeout: QR_HTTP_TIMEOUT_MS,
+                            httpsAgent: qrHttpsAgent,
+                            headers: {
+                                "User-Agent": QR_UA,
+                                Referer: "https://y.qq.com/",
+                                ...BROWSER_HEADERS,
+                                Cookie: buildCookieHeader(cookieDict),
+                            },
+                            maxRedirects: 0,
+                            validateStatus: (status) => status >= 200 && status < 400,
+                        }),
+                    2,
+                );
 
                 mergeSetCookies(cookieDict, response.headers["set-cookie"]);
                 lastVisitedUrl = current;
@@ -593,6 +618,12 @@ export async function checkQrStatus(
         const ctx = qrContextMap.get(qrsig);
         if (ctx) {
             ctx.exchangeInProgress = false;
+        }
+        if (isRetryableNetworkError(err)) {
+            logWarn(TAG, "Transient network reset during checkQrStatus; keeping poll alive", {
+                message: (err as Error)?.message,
+            });
+            return { status: 66, message: "网络连接波动，正在自动重试..." };
         }
         logError(TAG, "checkQrStatus failed", err);
         throw new Error("Failed to check QR status");

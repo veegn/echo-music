@@ -229,6 +229,14 @@ describe("playback.service direct playback", () => {
             assert.equal(guestPlayBlocked.reason, "forbidden");
         }
 
+        // Non-creator guest cannot hijack an online host in host-only mode
+        playbackService.updateClientPresence("host-1", { listening: true }, roomId);
+        const blockedTakeover = playbackService.takeoverRoomHost("guest-2", roomId);
+        assert.equal(blockedTakeover.ok, false);
+        if (!blockedTakeover.ok) {
+            assert.equal(blockedTakeover.status, 403);
+        }
+
         // Host leaves -> handoff to remaining active presence member
         playbackService.updateClientPresence("guest-1", { listening: true }, roomId);
         playbackService.leaveRoom("host-1", roomId);
@@ -236,7 +244,7 @@ describe("playback.service direct playback", () => {
         assert.equal(afterLeaveSnap?.hostClientId, "guest-1");
         assert.equal(afterLeaveSnap?.isHost, true);
 
-        // Explicit takeover back
+        // Original creator can explicitly reclaim host
         const takeover = playbackService.takeoverRoomHost("host-1", roomId);
         assert.equal(takeover.ok, true);
         if (takeover.ok) {
@@ -347,6 +355,11 @@ describe("playback.service direct playback", () => {
             assert.equal(current?.playSource, "youtube");
             assert.equal(current?.playSourceLabel, "YouTube Music");
             assert.equal(current?.interval, 215);
+            assert.equal(current?.sourceUrl, "https://example.googlevideo.com/videoplayback?id=fm99");
+
+            const sanitized = playbackService.toPublicSong(current);
+            assert.equal("sourceUrl" in (sanitized || {}), false);
+            assert.equal(sanitized?.playUrl, "/api/player/stream/youtube/uncached-fm-song-99");
         } finally {
             youtubeMusicService.setYouTubeMusicTestOverrides(null);
             if (prevPriority === undefined) {
