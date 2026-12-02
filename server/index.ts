@@ -49,14 +49,21 @@ async function startServer(): Promise<void> {
     }
 
     const port = Number(process.env.PORT) || 3000;
-    httpServer.listen(port, "0.0.0.0", () => {
+    const host = process.env.HOST?.trim();
+    const onListen = () => {
         logInfo(TAG, "Server started", {
             port,
+            host: host || "::",
             mode: isProduction ? "production" : "development",
             url: `http://localhost:${port}`,
         });
         void musicCacheService.hydrateIndexFromS3IfEmpty();
-    });
+    };
+    if (host) {
+        httpServer.listen(port, host, onListen);
+    } else {
+        httpServer.listen(port, onListen);
+    }
 }
 
 process.on("uncaughtException", (err) => {
