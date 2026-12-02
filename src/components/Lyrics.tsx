@@ -1,5 +1,6 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
 import { LyricLine } from '../types';
+import MusicLightParticles from './MusicLightParticles';
 
 function parseLyrics(lrc: string): LyricLine[] {
   if (!lrc) return [];
@@ -44,9 +45,10 @@ interface LyricsProps {
   songmid: string;
   subscribeTime: (listener: (time: number) => void) => () => void;
   active?: boolean;
+  isPlaying?: boolean;
 }
 
-const Lyrics = memo(function Lyrics({ songmid, subscribeTime, active = true }: LyricsProps) {
+const Lyrics = memo(function Lyrics({ songmid, subscribeTime, active = true, isPlaying = false }: LyricsProps) {
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const [loading, setLoading] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -113,15 +115,45 @@ const Lyrics = memo(function Lyrics({ songmid, subscribeTime, active = true }: L
 
   if (loading) {
     return (
-      <div className="text-md-on-surface-variant text-[15px] h-full min-h-[120px] flex items-center justify-center font-medium">
-        加载歌词...
+      <div className="relative h-full w-full min-h-[120px] flex items-center justify-center overflow-hidden">
+        <MusicLightParticles
+          variant="stage"
+          active={active}
+          isPlaying={isPlaying}
+          seedKey={songmid || 'loading'}
+          subscribeTime={subscribeTime}
+          className="absolute inset-0"
+        />
+        <span className="relative z-10 text-md-on-surface-variant text-[15px] font-medium px-4 py-1.5 rounded-full bg-md-surface/40 border border-white/5 backdrop-blur-sm">
+          加载歌词...
+        </span>
       </div>
     );
   }
   if (lyrics.length === 0) {
     return (
-      <div className="text-md-on-surface-variant text-[15px] h-full min-h-[120px] flex items-center justify-center font-medium">
-        暂无歌词
+      <div
+        data-testid="lyrics-empty-particles"
+        className="relative h-full w-full min-h-[120px] flex flex-col items-center justify-center overflow-hidden"
+      >
+        <MusicLightParticles
+          variant="stage"
+          active={active}
+          isPlaying={isPlaying}
+          seedKey={songmid || 'empty'}
+          subscribeTime={subscribeTime}
+          className="absolute inset-0"
+        />
+        <div className="relative z-10 flex flex-col items-center gap-1.5 px-5 py-2.5 rounded-full bg-md-surface/35 border border-white/5 backdrop-blur-sm">
+          <span className="text-md-on-surface-variant text-[14px] sm:text-[15px] font-medium tracking-wide">
+            暂无歌词
+          </span>
+          {isPlaying && (
+            <span className="text-[11px] text-md-primary/80 tracking-wider">
+              纯享律动光影
+            </span>
+          )}
+        </div>
       </div>
     );
   }

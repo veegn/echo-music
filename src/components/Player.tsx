@@ -13,6 +13,7 @@ import { usePlayerPolling } from '../hooks/usePlayerPolling';
 import { useMediaSession } from '../hooks/useMediaSession';
 import { extractRadioTracks, formatSinger, normalizeTrack } from '../utils/music';
 import Lyrics from './Lyrics';
+import MusicLightParticles from './MusicLightParticles';
 import PlaybackProgressBar from './PlaybackProgressBar';
 
 interface PlayerProps {
@@ -1016,7 +1017,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
         ? 'flex-1 relative pointer-events-auto'
         : 'absolute inset-0 z-40 pointer-events-none'
     }`}>
-      {/* ============ AMBIENT GLOW MESH (static gradient, zero blur filter RAF) ============ */}
+      {/* ============ AMBIENT GLOW MESH + REACTIVE LIGHT PARTICLES ============ */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
         <div
           className={`absolute top-1/2 left-1/2 w-[560px] h-[560px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-opacity duration-700 ${
@@ -1029,6 +1030,14 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
             isPlaying && activeTab === 'player' ? 'opacity-100' : 'opacity-45'
           }`}
           style={{ background: 'radial-gradient(circle, rgba(99, 102, 241, 0.12) 0%, transparent 68%)' }}
+        />
+        <MusicLightParticles
+          variant="background"
+          active={activeTab === 'player'}
+          isPlaying={isPlaying}
+          seedKey={currentSong?.songmid || 'idle'}
+          subscribeTime={subscribeTime}
+          className="absolute inset-0"
         />
       </div>
 
@@ -1433,17 +1442,28 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
             </div>
 
             {/* Lyrics Stage: occupies all remaining screen height seamlessly */}
-            <div className="flex-1 min-h-0 lg:col-span-7 lg:h-full rounded-[26px] lg:rounded-[32px] bg-white/[0.025] border border-white/5 backdrop-blur-md flex flex-col justify-center overflow-hidden">
+            <div className="relative flex-1 min-h-0 lg:col-span-7 lg:h-full rounded-[26px] lg:rounded-[32px] bg-white/[0.025] border border-white/5 backdrop-blur-md flex flex-col justify-center overflow-hidden">
               {currentSong ? (
                 <Lyrics
                   songmid={currentSong.songmid}
                   subscribeTime={subscribeTime}
                   active={activeTab === 'player'}
+                  isPlaying={isPlaying}
                 />
               ) : (
-                <p className="text-md-on-surface-variant text-[15px] font-medium opacity-60 text-center px-4">
-                  暂无播放中的歌词
-                </p>
+                <div className="relative h-full w-full flex items-center justify-center overflow-hidden">
+                  <MusicLightParticles
+                    variant="stage"
+                    active={activeTab === 'player'}
+                    isPlaying={false}
+                    seedKey="idle"
+                    subscribeTime={subscribeTime}
+                    className="absolute inset-0"
+                  />
+                  <p className="relative z-10 text-md-on-surface-variant text-[15px] font-medium opacity-75 text-center px-5 py-2 rounded-full bg-md-surface/35 border border-white/5 backdrop-blur-sm">
+                    暂无播放中的歌词
+                  </p>
+                </div>
               )}
             </div>
           </div>
