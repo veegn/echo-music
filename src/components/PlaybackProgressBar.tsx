@@ -60,7 +60,7 @@ const PlaybackProgressBar = memo(function PlaybackProgressBar({
   const progressPct = duration > 0 ? Math.min(100, Math.max(0, (displayTime / duration) * 100)) : 0;
 
   return (
-    <div className="w-full mt-6 space-y-1.5">
+    <div className="w-full mt-3 lg:mt-4 space-y-1.5">
       <div className="relative group/slider w-full flex items-center">
         <input
           type="range"

@@ -1032,15 +1032,15 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
         />
       </div>
 
-      {/* Full screen Player content container */}
+      {/* Full screen Player content container (single-screen fit without page scrolling) */}
       <div 
-        className={`flex-1 w-full overflow-y-auto flex flex-col items-center p-4 pb-20 lg:pb-[calc(1rem_+_env(safe-area-inset-bottom))] sm:p-8 relative z-10 transition-all duration-300 ${
+        className={`flex-1 min-h-0 w-full overflow-hidden flex flex-col items-center p-3 sm:p-5 lg:p-6 relative z-10 transition-all duration-300 ${
           activeTab === 'player' 
             ? 'opacity-100 pointer-events-auto scale-100' 
             : 'opacity-0 pointer-events-none scale-[0.98] invisible absolute inset-0'
         }`}
       >
-        <div className="w-full max-w-4xl flex flex-col items-center gap-6 sm:gap-10 relative z-10 my-auto py-4">
+        <div className="w-full max-w-6xl flex-1 min-h-0 flex flex-col gap-3 sm:gap-4 relative z-10">
           {/* Audio element for playback */}
           <audio
             ref={audioRef}
@@ -1070,11 +1070,11 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
           />
 
           {/* Listen-Together Room Bar */}
-          <div className="w-full flex flex-col gap-2 px-1">
+          <div className="w-full shrink-0 flex flex-col gap-2 px-0.5 relative z-30">
             <div className="w-full flex flex-wrap items-center justify-between gap-2">
               {roomId ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-2 rounded-full border border-md-primary/30 bg-md-primary/10 px-3.5 py-1.5 text-xs font-medium text-md-primary">
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                  <span className="inline-flex items-center gap-1.5 sm:gap-2 rounded-full border border-md-primary/30 bg-md-primary/10 px-3 py-1 text-xs font-medium text-md-primary">
                     <Users className="w-3.5 h-3.5" />
                     一起听 · {roomId}
                     <span className="text-md-on-surface-variant/80">
@@ -1108,7 +1108,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                     <button
                       onClick={() => void handleToggleMode()}
                       title="切换房间点歌与控制权限"
-                      className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-3 py-1.5 text-xs font-medium text-md-on-surface transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-2.5 sm:px-3 py-1 text-xs font-medium text-md-on-surface transition-colors cursor-pointer"
                     >
                       {roomState.mode === 'host-only' ? <Lock className="w-3.5 h-3.5 text-amber-300" /> : <Unlock className="w-3.5 h-3.5 text-md-primary" />}
                       {roomState.mode === 'host-only' ? '仅房主控制' : '全员可点'}
@@ -1117,7 +1117,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                     <button
                       onClick={() => void handleTakeover()}
                       title="接管当前房间房主权限"
-                      className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-3 py-1.5 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-2.5 sm:px-3 py-1 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
                     >
                       <Crown className="w-3.5 h-3.5" />
                       接管房主
@@ -1126,7 +1126,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
 
                   <button
                     onClick={() => setShowQueue((prev) => !prev)}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 sm:px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
                       showQueue
                         ? 'border-md-primary/40 bg-md-primary/15 text-md-primary'
                         : 'border-white/10 bg-white/5 hover:bg-white/10 text-md-on-surface'
@@ -1140,7 +1140,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                     isDetached ? (
                       <button
                         onClick={() => void handleResync()}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-md-primary/40 bg-md-primary/15 hover:bg-md-primary/25 px-3 py-1.5 text-xs font-medium text-md-primary transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-md-primary/40 bg-md-primary/15 hover:bg-md-primary/25 px-2.5 sm:px-3 py-1 text-xs font-medium text-md-primary transition-colors cursor-pointer"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
                         回到同步
@@ -1152,7 +1152,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                           setPlaybackRate(1);
                           showToast('已切换为自由听，可独立控制播放与进度', 'info');
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-3 py-1.5 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-2.5 sm:px-3 py-1 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
                       >
                         自由听
                       </button>
@@ -1161,14 +1161,14 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
 
                   <button
                     onClick={() => void copyRoomShareLink(roomId)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-3 py-1.5 text-xs font-medium text-md-on-surface transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-2.5 sm:px-3 py-1 text-xs font-medium text-md-on-surface transition-colors cursor-pointer"
                   >
                     {copiedRoomLink ? <Check className="w-3.5 h-3.5 text-md-primary" /> : <Link2 className="w-3.5 h-3.5" />}
                     {copiedRoomLink ? '已复制链接' : '分享邀请'}
                   </button>
                   <button
                     onClick={handleLeaveRoom}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-3 py-1.5 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-2.5 sm:px-3 py-1 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                     退出房间
@@ -1178,7 +1178,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     onClick={() => void handleCreateRoom()}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] px-3.5 py-1.5 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] px-3 py-1 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
                   >
                     <Users className="w-3.5 h-3.5" />
                     开启一起听
@@ -1209,7 +1209,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                   ) : (
                     <button
                       onClick={() => setShowJoinInput(true)}
-                      className="rounded-full px-2.5 py-1.5 text-xs text-md-on-surface-variant/80 hover:text-md-on-surface transition-colors cursor-pointer"
+                      className="rounded-full px-2.5 py-1 text-xs text-md-on-surface-variant/80 hover:text-md-on-surface transition-colors cursor-pointer"
                     >
                       加入房间
                     </button>
@@ -1219,7 +1219,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
             </div>
 
             {roomId && showQueue && (
-              <div className="w-full rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-3.5 sm:p-4">
+              <div className="absolute left-0 right-0 top-full mt-2 lg:max-w-xl rounded-2xl border border-white/12 bg-md-surface-container/95 backdrop-blur-2xl p-3.5 sm:p-4 shadow-[0_24px_50px_-12px_rgba(0,0,0,0.85)] z-40">
                 <div className="flex items-center justify-between mb-2.5">
                   <div className="flex items-center gap-2 text-xs font-semibold text-md-on-surface">
                     <ListMusic className="w-4 h-4 text-md-primary" />
@@ -1249,7 +1249,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                     队列为空 — 在搜索或本地曲库点歌将自动加入待播队列
                   </p>
                 ) : (
-                  <div className="max-h-52 overflow-y-auto space-y-1.5 pr-1">
+                  <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
                     {roomState.queue.map((item, idx) => {
                       const canPromote = Boolean(roomState.isHost || roomState.mode === 'collaborative');
                       const canRemove = Boolean(roomState.isHost || item.addedByClientId === clientId);
@@ -1300,136 +1300,152 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
             )}
           </div>
 
-          {/* Main Glass Player Card */}
-          <div className="w-full flex flex-col md:flex-row md:items-stretch bg-white/[0.04] backdrop-blur-md rounded-[32px] overflow-hidden shadow-[0_32px_60px_-15px_rgba(0,0,0,0.6)] border border-white/5 md:h-[340px]">
-            <div className="flex-1 p-6 sm:p-8 flex flex-col justify-between w-full relative z-10">
-              <div>
-                {currentSong ? (
-                  <>
-                    <h2 className="text-[28px] sm:text-[32px] font-semibold tracking-tight text-md-on-surface truncate leading-tight">{currentSong.songname}</h2>
-                    <div className="mt-2 flex flex-wrap items-center gap-2.5">
-                      <p className="text-[16px] sm:text-[18px] text-md-on-surface-variant tracking-wide font-medium">{formatSinger(currentSong.singer)}</p>
-                      {audioSourceMeta && (
-                        <span
-                          data-audio-source={audioSourceMeta.id}
-                          title={`当前音源：${audioSourceMeta.label}${audioSourceMeta.qualityLabel ? ` (${audioSourceMeta.qualityLabel})` : ''}`}
-                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium tracking-wide ${audioSourceMeta.badgeClass}`}
+          {/* Single-screen Player + Lyrics Split Stage */}
+          <div className="w-full flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 gap-3 sm:gap-4 lg:gap-6">
+            {/* Player Card: compact horizontal header on mobile/tablet, full balanced column on desktop */}
+            <div className="shrink-0 lg:col-span-5 lg:h-full lg:min-h-0 flex flex-col justify-between lg:justify-evenly bg-white/[0.04] backdrop-blur-md rounded-[26px] lg:rounded-[32px] p-4 sm:p-5 lg:p-6 xl:p-7 shadow-[0_24px_50px_-15px_rgba(0,0,0,0.6)] border border-white/5 overflow-hidden">
+              <div className="flex items-center gap-3.5 sm:gap-4 lg:flex-col lg:items-center lg:text-center lg:gap-4 min-w-0">
+                {/* Album cover */}
+                <div className="w-20 h-20 sm:w-24 sm:h-24 lg:w-[min(264px,32dvh)] lg:h-[min(264px,32dvh)] xl:w-[min(304px,36dvh)] xl:h-[min(304px,36dvh)] rounded-2xl lg:rounded-[26px] shrink-0 bg-white/[0.03] relative overflow-hidden border border-white/10 shadow-xl">
+                  {currentSong ? (
+                    <img
+                      src={albumCoverUrl(currentSong, 300)}
+                      alt="album cover"
+                      className="w-full h-full object-cover transition-transform duration-[2000ms] ease-out z-10 relative"
+                      style={{ transform: isPlaying ? 'scale(1.06)' : 'scale(1)' }}
+                      onError={(e) => { (e.target as HTMLImageElement).src = FALLBACK_COVER; }}
+                    />
+                  ) : (
+                    <div className="w-full h-full flex flex-col items-center justify-center">
+                      <Music className="w-8 h-8 lg:w-14 lg:h-14 text-md-on-surface-variant opacity-25" />
+                    </div>
+                  )}
+                  {isPlaying && <div className="absolute inset-0 bg-black/10 transition-colors z-20" />}
+                </div>
+
+                {/* Track Info */}
+                <div className="min-w-0 flex-1 lg:w-full">
+                  {currentSong ? (
+                    <>
+                      <h2 className="text-lg sm:text-2xl lg:text-[26px] font-semibold tracking-tight text-md-on-surface truncate leading-tight">
+                        {currentSong.songname}
+                      </h2>
+                      <div className="mt-1 sm:mt-1.5 flex flex-wrap items-center lg:justify-center gap-2">
+                        <p className="text-xs sm:text-sm lg:text-[15px] text-md-on-surface-variant tracking-wide font-medium truncate">
+                          {formatSinger(currentSong.singer)}
+                        </p>
+                        {audioSourceMeta && (
+                          <span
+                            data-audio-source={audioSourceMeta.id}
+                            title={`当前音源：${audioSourceMeta.label}${audioSourceMeta.qualityLabel ? ` (${audioSourceMeta.qualityLabel})` : ''}`}
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] sm:text-[11px] font-medium tracking-wide shrink-0 ${audioSourceMeta.badgeClass}`}
+                          >
+                            <audioSourceMeta.Icon className="w-3 h-3 shrink-0" />
+                            <span>{audioSourceMeta.label}</span>
+                            {audioSourceMeta.qualityLabel && (
+                              <span className="opacity-75 font-mono text-[10px]">{audioSourceMeta.qualityLabel}</span>
+                            )}
+                          </span>
+                        )}
+                      </div>
+                      {Boolean(roomId) && !resolvingPlay && roomStatusHintVisible && (
+                        <motion.div
+                          initial={{ opacity: 0, y: -4 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -4 }}
+                          aria-live="polite"
+                          className="mt-2 inline-flex max-w-full flex-wrap items-center lg:justify-center gap-x-2.5 gap-y-0.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-md-on-surface-variant"
                         >
-                          <audioSourceMeta.Icon className="w-3 h-3 shrink-0" />
-                          <span>{audioSourceMeta.label}</span>
-                          {audioSourceMeta.qualityLabel && (
-                            <span className="opacity-75 font-mono text-[10px]">{audioSourceMeta.qualityLabel}</span>
-                          )}
-                        </span>
+                          <span className="truncate">
+                            {roomPreviewOnly
+                              ? (roomState?.status === 'paused' ? '房间已暂停，点击播放加入' : '房间正在播放，点击播放加入')
+                              : isDetached
+                                ? '当前处于自由听模式'
+                                : roomState?.status === 'paused'
+                                  ? '房主已暂停同步播放'
+                                  : '已同步房间播放'}
+                          </span>
+                          <span className="whitespace-nowrap opacity-65">
+                            {roomPresence.online} 在线 · {roomPresence.listening} 收听 · {roomPresence.previewing} 预览
+                          </span>
+                        </motion.div>
                       )}
+                    </>
+                  ) : (
+                    <div className="text-md-on-surface-variant py-1 lg:py-2 flex flex-col lg:items-center">
+                      <p className="text-base sm:text-lg lg:text-xl font-medium tracking-tight text-md-on-surface">
+                        点击播放开始随机音乐
+                      </p>
+                      <p className="text-xs sm:text-sm opacity-75 mt-1">
+                        已授权时随机电台，未授权时随机本地曲库
+                      </p>
                     </div>
-                    {Boolean(roomId) && !resolvingPlay && roomStatusHintVisible && (
-                      <motion.div
-                        initial={{ opacity: 0, y: -4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -4 }}
-                        aria-live="polite"
-                        className="mt-4 inline-flex max-w-full flex-col gap-1 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-2 text-xs font-medium text-md-on-surface-variant shadow-none backdrop-blur sm:flex-row sm:items-center sm:gap-3"
-                      >
-                        <span className="truncate">
-                          {roomPreviewOnly
-                            ? (roomState?.status === 'paused' ? '房间已暂停，点击播放加入' : '房间正在播放，点击播放加入')
-                            : isDetached
-                              ? '当前处于自由听模式'
-                              : roomState?.status === 'paused'
-                                ? '房主已暂停同步播放'
-                                : '已同步房间播放'}
-                        </span>
-                        <span className="whitespace-nowrap opacity-65">
-                          {roomPresence.online} 在线 · {roomPresence.listening} 收听 · {roomPresence.previewing} 预览
-                        </span>
-                      </motion.div>
-                    )}
-                  </>
-                ) : (
-                  <div className="text-md-on-surface-variant py-6 flex flex-col">
-                    <div className="w-16 h-16 rounded-[20px] bg-white/5 border border-white/5 flex items-center justify-center mb-4">
-                      <Music className="w-8 h-8 opacity-50" />
-                    </div>
-                    <p className="text-xl font-medium tracking-tight text-md-on-surface">点击播放开始随机音乐</p>
-                    <p className="text-sm opacity-80 mt-1">已授权时随机电台，未授权时随机本地曲库</p>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
 
-              {/* Progress Slider */}
-              {currentSong && (
-                <PlaybackProgressBar
-                  duration={duration}
-                  disabled={resolvingPlay}
-                  active={activeTab === 'player'}
-                  subscribeTime={subscribeTime}
-                  onSeekDrag={handleSeekDrag}
-                  onSeekCommit={handleSeekCommit}
-                />
-              )}
+              <div className="w-full">
+                {/* Progress Slider */}
+                {currentSong && (
+                  <PlaybackProgressBar
+                    duration={duration}
+                    disabled={resolvingPlay}
+                    active={activeTab === 'player'}
+                    subscribeTime={subscribeTime}
+                    onSeekDrag={handleSeekDrag}
+                    onSeekCommit={handleSeekCommit}
+                  />
+                )}
 
-              <div className="pt-4">
-                <div className="flex items-center justify-between">
-                  <motion.button
-                    whileHover={{ scale: 1.1 }}
-                    whileTap={{ scale: 0.9 }}
-                    onClick={skipSong}
-                    disabled={skipLocked || !currentSong}
-                    className="w-12 h-12 flex items-center justify-center rounded-full text-md-on-surface-variant hover:text-md-on-surface hover:bg-white/5 disabled:opacity-30 transition-all shrink-0 cursor-pointer"
-                  >
-                    <SkipForward className="w-6 h-6" />
-                  </motion.button>
+                {/* Playback Controls */}
+                <div className="pt-3 lg:pt-4">
+                  <div className="flex items-center justify-between max-w-[260px] lg:max-w-[280px] mx-auto">
+                    <div className="w-11 lg:w-12" />
 
-                  <motion.button
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.95 }}
-                    onClick={handlePrimaryPlay}
-                    disabled={resolvingPlay || audioLoading}
-                    className="w-[72px] h-[72px] rounded-[24px] bg-md-primary hover:bg-md-primary/90 text-md-on-primary flex items-center justify-center shadow-lg shadow-md-primary/20 disabled:opacity-50 disabled:shadow-none transition-all shrink-0 cursor-pointer"
-                  >
-                    {resolvingPlay || audioLoading
-                      ? <Loader2 className="w-8 h-8 animate-spin" />
-                      : isPlaying
-                        ? <Pause className="w-8 h-8 fill-current" />
-                        : <Play className="w-8 h-8 fill-current ml-1" />}
-                  </motion.button>
+                    <motion.button
+                      whileHover={{ scale: 1.05 }}
+                      whileTap={{ scale: 0.95 }}
+                      onClick={handlePrimaryPlay}
+                      disabled={resolvingPlay || audioLoading}
+                      className="w-14 h-14 sm:w-16 sm:h-16 rounded-[20px] lg:rounded-[22px] bg-md-primary hover:bg-md-primary/90 text-md-on-primary flex items-center justify-center shadow-lg shadow-md-primary/20 disabled:opacity-50 disabled:shadow-none transition-all shrink-0 cursor-pointer"
+                    >
+                      {resolvingPlay || audioLoading
+                        ? <Loader2 className="w-6 h-6 lg:w-7 lg:h-7 animate-spin" />
+                        : isPlaying
+                          ? <Pause className="w-6 h-6 lg:w-7 lg:h-7 fill-current" />
+                          : <Play className="w-6 h-6 lg:w-7 lg:h-7 fill-current ml-0.5" />}
+                    </motion.button>
 
-                  <div className="w-12" />
+                    <motion.button
+                      whileHover={{ scale: 1.08 }}
+                      whileTap={{ scale: 0.92 }}
+                      onClick={skipSong}
+                      disabled={skipLocked || !currentSong}
+                      title="下一首"
+                      aria-label="下一首"
+                      className="w-11 h-11 lg:w-12 lg:h-12 flex items-center justify-center rounded-full text-md-on-surface-variant hover:text-md-on-surface hover:bg-white/5 disabled:opacity-30 transition-all shrink-0 cursor-pointer"
+                    >
+                      <SkipForward className="w-5 h-5 lg:w-6 lg:h-6" />
+                    </motion.button>
+                  </div>
                 </div>
               </div>
             </div>
 
-            {/* Album cover */}
-            <div className="w-full max-w-[320px] sm:max-w-[360px] mx-auto md:max-w-none md:mx-0 md:w-80 lg:w-96 aspect-square md:aspect-auto md:h-full shrink-0 bg-white/2 relative overflow-hidden flex-none md:border-l md:border-white/5">
+            {/* Lyrics Stage: occupies all remaining screen height seamlessly */}
+            <div className="flex-1 min-h-0 lg:col-span-7 lg:h-full rounded-[26px] lg:rounded-[32px] bg-white/[0.025] border border-white/5 backdrop-blur-md flex flex-col justify-center overflow-hidden">
               {currentSong ? (
-                <img
-                  src={albumCoverUrl(currentSong, 300)}
-                  alt="album cover"
-                  className="w-full h-full object-cover transition-transform duration-[2000ms] ease-out z-10 relative"
-                  style={{ transform: isPlaying ? 'scale(1.08)' : 'scale(1)' }}
-                  onError={(e) => { (e.target as HTMLImageElement).src = FALLBACK_COVER; }}
+                <Lyrics
+                  songmid={currentSong.songmid}
+                  subscribeTime={subscribeTime}
+                  active={activeTab === 'player'}
                 />
               ) : (
-                <div className="w-full h-full flex flex-col items-center justify-center">
-                  <Music className="w-16 h-16 text-md-on-surface-variant opacity-20" />
-                </div>
+                <p className="text-md-on-surface-variant text-[15px] font-medium opacity-60 text-center px-4">
+                  暂无播放中的歌词
+                </p>
               )}
-              {isPlaying && <div className="absolute inset-0 bg-black/10 transition-colors z-20" />}
             </div>
-          </div>
-
-          {/* Lyrics */}
-          <div className="w-full max-w-2xl px-2 sm:px-6 text-center h-40 sm:h-56 flex flex-col justify-center">
-            {currentSong ? (
-              <Lyrics
-                songmid={currentSong.songmid}
-                subscribeTime={subscribeTime}
-                active={activeTab === 'player'}
-              />
-            ) : (
-              <p className="text-md-on-surface-variant text-[15px] font-semibold opacity-60">暂无播放中的歌词</p>
-            )}
           </div>
         </div>
       </div>

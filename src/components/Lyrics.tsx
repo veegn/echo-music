@@ -113,14 +113,14 @@ const Lyrics = memo(function Lyrics({ songmid, subscribeTime, active = true }: L
 
   if (loading) {
     return (
-      <div className="text-md-on-surface-variant text-[15px] h-32 flex items-center justify-center font-medium">
+      <div className="text-md-on-surface-variant text-[15px] h-full min-h-[120px] flex items-center justify-center font-medium">
         加载歌词...
       </div>
     );
   }
   if (lyrics.length === 0) {
     return (
-      <div className="text-md-on-surface-variant text-[15px] h-32 flex items-center justify-center font-medium">
+      <div className="text-md-on-surface-variant text-[15px] h-full min-h-[120px] flex items-center justify-center font-medium">
         暂无歌词
       </div>
     );
@@ -128,10 +128,10 @@ const Lyrics = memo(function Lyrics({ songmid, subscribeTime, active = true }: L
 
   return (
     <div
-      className="h-full w-full px-4 relative mb-4 group overflow-hidden"
+      className="h-full w-full px-3 sm:px-6 relative group overflow-hidden"
       style={{
-        maskImage: 'linear-gradient(to bottom, transparent, black 15%, black 85%, transparent)',
-        WebkitMaskImage: 'linear-gradient(to bottom, transparent, black 15%, black 85%, transparent)',
+        maskImage: 'linear-gradient(to bottom, transparent, black 14%, black 86%, transparent)',
+        WebkitMaskImage: 'linear-gradient(to bottom, transparent, black 14%, black 86%, transparent)',
       }}
     >
       <div
@@ -140,14 +140,14 @@ const Lyrics = memo(function Lyrics({ songmid, subscribeTime, active = true }: L
         style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
       >
         <style>{`.lyrics-container::-webkit-scrollbar { display: none; }`}</style>
-        <div className="py-24 space-y-6 text-center lyrics-container" ref={scrollRef}>
+        <div className="py-24 sm:py-28 lg:py-36 space-y-4 sm:space-y-5 text-center lyrics-container px-2" ref={scrollRef}>
           {lyrics.map((line, i) => (
             <div
               key={i}
-              className={`transition-colors transition-transform duration-300 ease-out select-none ${
+              className={`transition-colors transition-transform duration-300 ease-out select-none leading-relaxed break-words ${
                 i === activeIndex
-                  ? 'text-md-primary font-bold text-[22px] scale-105 opacity-100'
-                  : 'text-md-on-surface-variant text-[16px] opacity-40'
+                  ? 'text-md-primary font-bold text-[19px] sm:text-[22px] lg:text-[24px] scale-[1.04] opacity-100'
+                  : 'text-md-on-surface-variant text-[14px] sm:text-[15px] lg:text-[16px] opacity-40'
               }`}
             >
               {line.text}
