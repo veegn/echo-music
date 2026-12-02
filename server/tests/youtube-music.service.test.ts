@@ -20,6 +20,7 @@ import {
     scoreYouTubeCandidate,
     setYouTubeMusicTestOverrides,
     testYouTubeAuthConnection,
+    withIsolatedCookiesArgs,
     youtubeAudioSourceProvider,
 } from "../services/youtube-music.service.js";
 
@@ -357,5 +358,42 @@ describe("youtube-music.service", () => {
             assert.equal(proxyRefreshed.stream.url, "https://example.googlevideo.com/videoplayback?seq=2");
         }
         assert.equal(resolveCount, 2);
+    });
+
+    it("isolates --cookies into a temporary file so yt-dlp cannot overwrite saved cookies", async () => {
+        const originalPath = path.join(isolatedStorageDir, "immutable-cookies.txt");
+        const originalContent = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t1999999999\tSID\tkeep_me\n";
+        fs.writeFileSync(originalPath, originalContent, "utf8");
+
+        let usedTempPath = "";
+        await withIsolatedCookiesArgs(["--dump-single-json", "--cookies", originalPath, "https://music.youtube.com/watch?v=1"], async (effectiveArgs) => {
+            const idx = effectiveArgs.indexOf("--cookies");
+            usedTempPath = effectiveArgs[idx + 1];
+            assert.notEqual(usedTempPath, originalPath);
+            assert.equal(fs.readFileSync(usedTempPath, "utf8"), originalContent);
+            // Simulate yt-dlp overwriting its cookie jar on exit
+            fs.writeFileSync(usedTempPath, "# overwritten by yt-dlp\n", "utf8");
+        });
+
+        assert.equal(fs.readFileSync(originalPath, "utf8"), originalContent);
+        assert.equal(fs.existsSync(usedTempPath), false);
+    });
+
+    it("flags degraded cookies lacking primary login fields as bot_check instead of false-positive ok", async () => {
+        const degradedPath = path.join(isolatedStorageDir, "youtube-cookies.txt");
+        fs.writeFileSync(
+            degradedPath,
+            "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t1999999999\t__Secure-3PSID\tonly_aux\n.youtube.com\tTRUE\t/\tFALSE\t0\tPREF\tf4=4000000\n",
+            "utf8",
+        );
+
+        const status = getYouTubeAuthStatus();
+        assert.equal(status.configured, true);
+        assert.equal(status.hasSessionCookies, false);
+
+        const testRes = await testYouTubeAuthConnection();
+        assert.equal(testRes.ok, false);
+        assert.equal(testRes.reason, "bot_check");
+        assert.match(testRes.message, /缺少核心登录态字段/);
     });
 });

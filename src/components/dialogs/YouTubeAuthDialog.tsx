@@ -128,10 +128,10 @@ export default function YouTubeAuthDialog({
       </div>
 
       <div className="rounded-2xl bg-md-surface border border-md-outline-variant/20 p-3.5 mb-5 text-xs text-md-on-surface-variant space-y-1.5 leading-relaxed">
-        <p className="font-medium text-md-on-surface">获取步骤（建议使用备用 Google 小号）：</p>
-        <p>1. 在浏览器登录 YouTube 并打开 <span className="font-mono text-md-on-surface">music.youtube.com</span>。</p>
-        <p>2. 从开发者工具请求头复制完整 <span className="font-mono text-md-on-surface">Cookie</span> 字符串，或导出插件生成的 <span className="font-mono text-md-on-surface">cookies.txt</span> 纯文本内容。</p>
-        <p>3. 粘贴保存后点击「测试连通性」，即可解除机房/风控拦截。</p>
+        <p className="font-medium text-md-on-surface">获取步骤（建议使用无痕窗口 + 备用 Google 小号）：</p>
+        <p>1. 打开浏览器<span className="font-medium text-md-on-surface">无痕/隐私窗口</span>，登录 YouTube 并访问 <span className="font-mono text-md-on-surface">music.youtube.com</span>。</p>
+        <p>2. 从开发者工具请求头复制完整 <span className="font-mono text-md-on-surface">Cookie</span> 字符串（或 Netscape 格式 <span className="font-mono text-md-on-surface">cookies.txt</span> 纯文本），随后<span className="font-medium text-md-on-surface">关闭该无痕窗口</span>避免 YouTube 自动轮换作废 Cookie。</p>
+        <p>3. 粘贴保存后点击「测试连通性」，确认登录态有效即可解除机房/风控拦截。</p>
       </div>
 
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
@@ -168,9 +168,11 @@ export default function YouTubeAuthDialog({
       )}
 
       <div className="mt-5 pt-4 border-t border-md-outline-variant/20 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs text-md-on-surface-variant">
+        <span className={`text-xs ${authStatus?.configured && !authStatus.hasSessionCookies ? 'text-amber-300 font-medium' : 'text-md-on-surface-variant'}`}>
           {authStatus?.configured
-            ? `已授权 · ${authStatus.cookieCount} 条 Cookie${authStatus.source === 'env' ? ' (环境变量)' : ''}`
+            ? authStatus.hasSessionCookies
+              ? `已授权 · ${authStatus.cookieCount} 条 Cookie${authStatus.source === 'env' ? ' (环境变量)' : ''}`
+              : `登录态已失效（缺少核心会话字段，共 ${authStatus.cookieCount} 条）`
             : '当前未绑定 Cookie（匿名模式）'}
         </span>
 

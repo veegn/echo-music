@@ -1,6 +1,7 @@
 import axios from "axios";
 import { execFile } from "child_process";
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { promisify } from "util";
 import { readAudioSourcesConfig, resolveStoragePaths, YouTubeMusicConfig } from "../config.js";
@@ -28,17 +29,14 @@ const YTM_SEARCH_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint
 const YTM_SONGS_FILTER_PARAMS = "EgWKAQIIAWoMEAMQBBAJEAoQBRAV";
 const RESOLVED_STREAM_TTL_MS = 4 * 60 * 60 * 1000;
 const BOT_CHECK_COOLDOWN_MS = 30 * 1000;
+// Core YouTube account login cookies required for yt-dlp to treat a session as authenticated.
+// Auxiliary cookies like __Secure-3PSID alone are not sufficient when primary session cookies are rotated/cleared.
 const YOUTUBE_SESSION_COOKIE_NAMES = new Set([
     "SID",
-    "HSID",
-    "SSID",
-    "APISID",
     "SAPISID",
     "LOGIN_INFO",
     "__Secure-1PSID",
-    "__Secure-3PSID",
     "__Secure-1PAPISID",
-    "__Secure-3PAPISID",
 ]);
 
 export interface YouTubeAuthStatus {
@@ -353,9 +351,17 @@ export async function testYouTubeAuthConnection(): Promise<{
         if (!cfg.enabled) {
             return { ok: false, reason: "disabled" as const, message: "YouTube Music 音源未启用", auth };
         }
+        if (auth.configured && !auth.hasSessionCookies) {
+            return {
+                ok: false,
+                reason: "bot_check" as const,
+                message: "当前保存的 Cookie 缺少核心登录态字段（SID / SAPISID / LOGIN_INFO / __Secure-1PSID），请使用无痕窗口重新登录 YouTube 并粘贴 Cookie",
+                auth,
+            };
+        }
 
         try {
-            await extractStreamByVideoId(
+            const { stderr } = await extractStreamByVideoIdWithMeta(
                 "__yt_auth_probe__",
                 {
                     videoId: "dQw4w9WgXcQ",
@@ -366,7 +372,18 @@ export async function testYouTubeAuthConnection(): Promise<{
                     rankIndex: 0,
                 },
                 cfg,
+                { verbose: true },
             );
+
+            if (auth.configured && /\[debug\]/i.test(stderr) && !/found youtube account cookies/i.test(stderr)) {
+                return {
+                    ok: false,
+                    reason: "bot_check" as const,
+                    message: "yt-dlp 未识别到有效的 YouTube 登录态 Cookie（可能已过期或失效），请使用无痕窗口重新登录并粘贴 Cookie",
+                    auth,
+                };
+            }
+
             botCheckCooldownUntil = 0;
             return {
                 ok: true,
@@ -389,7 +406,7 @@ export async function testYouTubeAuthConnection(): Promise<{
                     ok: false,
                     reason: "bot_check" as const,
                     message: auth.configured
-                        ? "当前 Cookie 仍被 YouTube 人机验证拦截，请重新导出最新登录态 Cookie 或检查代理"
+                        ? "当前 Cookie 仍被 YouTube 人机验证拦截，请使用无痕窗口重新导出最新登录态 Cookie 或检查代理"
                         : "YouTube 触发了人机验证，请粘贴登录后的 Cookie 纯文本再测试",
                     auth,
                 };
@@ -591,26 +608,65 @@ function stripJsRuntimesArg(args: string[]): string[] {
     return filtered;
 }
 
-async function execYtDlpCommand(args: string[], cfg: YouTubeMusicConfig): Promise<string> {
-    if (testOverrides?.execYtDlp) {
-        return testOverrides.execYtDlp(args, cfg);
+export async function withIsolatedCookiesArgs<T>(
+    args: string[],
+    fn: (effectiveArgs: string[]) => Promise<T>,
+): Promise<T> {
+    const cookieIdx = args.indexOf("--cookies");
+    const sourcePath = cookieIdx >= 0 ? args[cookieIdx + 1] : "";
+    if (!sourcePath || !fs.existsSync(sourcePath)) {
+        return fn(args);
     }
-    return runWithYtDlpLimit(async () => {
-        const { stdout } = await execFileAsync(cfg.ytdlpBin, args, {
-            timeout: cfg.timeoutMs,
-            maxBuffer: 8 * 1024 * 1024,
-            killSignal: "SIGKILL",
-            env: {
-                ...process.env,
-                // Cap V8 heap for child EJS solver process on low-memory hosts
-                NODE_OPTIONS: "--max-old-space-size=64",
-            },
-        });
-        return stdout;
-    });
+
+    const tempPath = path.join(
+        os.tmpdir(),
+        `echo-yt-cookies-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.txt`,
+    );
+    await fs.promises.copyFile(sourcePath, tempPath);
+    try {
+        await fs.promises.chmod(tempPath, 0o600);
+    } catch {
+        // ignore chmod failures on non-POSIX filesystems
+    }
+
+    const effectiveArgs = [...args];
+    effectiveArgs[cookieIdx + 1] = tempPath;
+    try {
+        return await fn(effectiveArgs);
+    } finally {
+        await fs.promises.unlink(tempPath).catch(() => {});
+    }
 }
 
-async function runYtDlp(args: string[], cfg: YouTubeMusicConfig): Promise<string> {
+async function execYtDlpCommand(
+    args: string[],
+    cfg: YouTubeMusicConfig,
+): Promise<{ stdout: string; stderr: string }> {
+    if (testOverrides?.execYtDlp) {
+        const stdout = await testOverrides.execYtDlp(args, cfg);
+        return { stdout, stderr: "" };
+    }
+    return runWithYtDlpLimit(async () =>
+        withIsolatedCookiesArgs(args, async (effectiveArgs) => {
+            const { stdout, stderr } = await execFileAsync(cfg.ytdlpBin, effectiveArgs, {
+                timeout: cfg.timeoutMs,
+                maxBuffer: 8 * 1024 * 1024,
+                killSignal: "SIGKILL",
+                env: {
+                    ...process.env,
+                    // Cap V8 heap for child EJS solver process on low-memory hosts
+                    NODE_OPTIONS: "--max-old-space-size=64",
+                },
+            });
+            return { stdout: String(stdout || ""), stderr: String(stderr || "") };
+        }),
+    );
+}
+
+async function runYtDlpWithOutput(
+    args: string[],
+    cfg: YouTubeMusicConfig,
+): Promise<{ stdout: string; stderr: string }> {
     try {
         return await execYtDlpCommand(args, cfg);
     } catch (err: any) {
@@ -624,6 +680,11 @@ async function runYtDlp(args: string[], cfg: YouTubeMusicConfig): Promise<string
         }
         throw err;
     }
+}
+
+async function runYtDlp(args: string[], cfg: YouTubeMusicConfig): Promise<string> {
+    const { stdout } = await runYtDlpWithOutput(args, cfg);
+    return stdout;
 }
 
 async function searchViaYtDlp(target: YouTubeSearchTarget, cfg: YouTubeMusicConfig): Promise<YouTubeCandidate[]> {
@@ -654,25 +715,26 @@ async function searchViaYtDlp(target: YouTubeSearchTarget, cfg: YouTubeMusicConf
 }
 
 function isBotCheckErrorMessage(message: string): boolean {
-    return /sign in to confirm|not a bot|po token|confirm you.?re not a bot/i.test(message);
+    return /sign in to confirm|not a bot|po token|confirm you.?re not a bot|cookies are no longer valid|login required/i.test(message);
 }
 
-async function extractStreamByVideoId(
+async function extractStreamByVideoIdWithMeta(
     songmid: string,
     candidate: YouTubeCandidate,
     cfg: YouTubeMusicConfig,
-): Promise<ResolvedYouTubeAudio> {
+    options: { verbose?: boolean } = {},
+): Promise<{ audio: ResolvedYouTubeAudio; stderr: string }> {
     const watchUrl = `https://music.youtube.com/watch?v=${encodeURIComponent(candidate.videoId)}`;
     const args = [
         "-f",
         "bestaudio[ext=m4a]/bestaudio[vcodec=none]/bestaudio",
         "--dump-single-json",
         "--no-playlist",
-        "--no-warnings",
+        options.verbose ? "--verbose" : "--no-warnings",
         ...buildBaseYtDlpArgs(cfg),
         watchUrl,
     ];
-    const stdout = await runYtDlp(args, cfg);
+    const { stdout, stderr } = await runYtDlpWithOutput(args, cfg);
     const info = JSON.parse(stdout);
 
     const streamUrl = String(info?.url || "").trim();
@@ -693,18 +755,30 @@ async function extractStreamByVideoId(
 
     const now = Date.now();
     return {
-        songmid,
-        videoId: candidate.videoId,
-        title: String(info?.title || candidate.title),
-        artists: String(info?.artist || candidate.artists || info?.channel || ""),
-        durationSec: Number(info?.duration || candidate.durationSec || 0),
-        url: streamUrl,
-        ext,
-        mimeType,
-        httpHeaders,
-        resolvedAt: now,
-        expiresAt: now + RESOLVED_STREAM_TTL_MS,
+        stderr,
+        audio: {
+            songmid,
+            videoId: candidate.videoId,
+            title: String(info?.title || candidate.title),
+            artists: String(info?.artist || candidate.artists || info?.channel || ""),
+            durationSec: Number(info?.duration || candidate.durationSec || 0),
+            url: streamUrl,
+            ext,
+            mimeType,
+            httpHeaders,
+            resolvedAt: now,
+            expiresAt: now + RESOLVED_STREAM_TTL_MS,
+        },
     };
+}
+
+async function extractStreamByVideoId(
+    songmid: string,
+    candidate: YouTubeCandidate,
+    cfg: YouTubeMusicConfig,
+): Promise<ResolvedYouTubeAudio> {
+    const { audio } = await extractStreamByVideoIdWithMeta(songmid, candidate, cfg);
+    return audio;
 }
 
 export async function resolveYouTubeAudio(
@@ -802,7 +876,9 @@ export async function resolveYouTubeAudio(
                 return {
                     ok: false,
                     reason: "bot_check",
-                    message: "YouTube 触发了人机验证，请在「设置 → YouTube Music 授权」绑定 Cookie 后重试",
+                    message: cfg.cookiesFile
+                        ? "YouTube 触发了人机验证（当前 Cookie 可能已失效），请在「设置 → YouTube Music 授权」重新粘贴登录态 Cookie 后重试"
+                        : "YouTube 触发了人机验证，请在「设置 → YouTube Music 授权」绑定 Cookie 后重试",
                 };
             }
 
@@ -835,6 +911,7 @@ export const youtubeAudioSourceProvider: AudioSourceProvider = {
             return {
                 ok: false,
                 skipped: res.reason === "disabled",
+                reason: res.reason,
                 message: res.message,
             };
         }

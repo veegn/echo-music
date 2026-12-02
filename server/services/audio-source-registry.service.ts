@@ -196,7 +196,7 @@ export async function resolveAudioWithFallback(
     isSuperseded: () => boolean,
 ): Promise<RegistryResolveResult> {
     const priority = getEffectiveAudioSourcePriority();
-    let lastFailureMessage = "";
+    const failures: Array<{ providerId: string; providerLabel: string; reason?: string; message: string }> = [];
 
     for (const sourceId of priority) {
         if (isSuperseded()) {
@@ -220,9 +220,32 @@ export async function resolveAudioWithFallback(
                 providerLabel: provider.label,
             };
         } else if (!result.skipped && result.message) {
-            lastFailureMessage = result.message;
+            failures.push({
+                providerId: provider.id,
+                providerLabel: provider.label,
+                reason: result.reason,
+                message: result.message,
+            });
         }
     }
+
+    const prioritizedFailure =
+        failures.find((f) => f.reason === "bot_check") ||
+        failures.find((f) => f.reason === "unavailable");
+
+    if (prioritizedFailure) {
+        const otherLabels = failures
+            .filter((f) => f !== prioritizedFailure)
+            .map((f) => f.providerLabel);
+        const suffix = otherLabels.length > 0 ? `（备用源 ${otherLabels.join(" / ")} 亦无可用播放链接）` : "";
+        return {
+            ok: false,
+            reason: "failed",
+            message: `${prioritizedFailure.message}${suffix}`,
+        };
+    }
+
+    const lastFailureMessage = failures.length > 0 ? failures[failures.length - 1].message : "";
 
     return {
         ok: false,

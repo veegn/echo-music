@@ -185,4 +185,68 @@ describe("audio-source-registry & shared primitives", () => {
         );
         assert.equal(peak, 2);
     });
+
+    it("surfaces bot_check failures from higher-priority sources instead of hiding behind fallback errors", async () => {
+        const prevPriority = process.env.ECHO_MUSIC_AUDIO_PRIORITY;
+        const origYoutube = registry.getAudioSourceProvider("youtube")!;
+        const origQQ = registry.getAudioSourceProvider("qqmusic")!;
+        process.env.ECHO_MUSIC_AUDIO_PRIORITY = "cache,youtube,qqmusic";
+
+        registry.registerAudioSourceProvider({
+            id: "youtube",
+            label: "YouTube Music",
+            isEnabled: () => true,
+            async resolveAudio() {
+                return {
+                    ok: false,
+                    reason: "bot_check",
+                    message: "YouTube 触发了人机验证（当前 Cookie 可能已失效）",
+                };
+            },
+        });
+
+        registry.registerAudioSourceProvider({
+            id: "qqmusic",
+            label: "QQ 音乐",
+            isEnabled: () => true,
+            async resolveAudio() {
+                return {
+                    ok: false,
+                    reason: "failed",
+                    message: "QQ Music did not return a playable URL.",
+                };
+            },
+        });
+
+        try {
+            const res = await registry.resolveAudioWithFallback(
+                {
+                    clientId: "agg-client",
+                    song: {
+                        id: "2",
+                        songmid: "agg-song",
+                        songname: "Blocked Track",
+                        singer: "Artist",
+                        albumname: "Album",
+                        albummid: "",
+                        requestedBy: "Test",
+                    },
+                },
+                () => false,
+            );
+            assert.equal(res.ok, false);
+            if (!res.ok) {
+                assert.match(res.message || "", /人机验证/);
+                assert.match(res.message || "", /QQ 音乐/);
+            }
+        } finally {
+            registry.registerAudioSourceProvider(origYoutube);
+            registry.registerAudioSourceProvider(origQQ);
+            if (prevPriority === undefined) {
+                delete process.env.ECHO_MUSIC_AUDIO_PRIORITY;
+            } else {
+                process.env.ECHO_MUSIC_AUDIO_PRIORITY = prevPriority;
+            }
+        }
+    });
 });

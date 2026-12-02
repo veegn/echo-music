@@ -64,6 +64,7 @@ export type AudioSourceResolveResult =
     | {
         ok: false;
         skipped?: boolean;
+        reason?: string;
         message?: string;
     };
 

@@ -245,15 +245,27 @@ export default function App() {
                 <div className="rounded-[20px] bg-md-surface border border-md-outline-variant/20 p-5 shadow-sm">
                   <div className="flex items-center justify-between mb-3">
                     <span className="font-medium tracking-tight">YouTube Music 授权</span>
-                    <span className={`text-xs px-3 py-1 rounded-full font-medium ${ytAuthStatus?.configured ? 'bg-md-primary-container text-md-on-primary-container' : 'bg-md-surface-container-highest text-md-on-surface-variant'}`}>
+                    <span
+                      className={`text-xs px-3 py-1 rounded-full font-medium ${
+                        ytAuthStatus?.configured
+                          ? ytAuthStatus.hasSessionCookies
+                            ? 'bg-md-primary-container text-md-on-primary-container'
+                            : 'bg-amber-500/20 text-amber-300'
+                          : 'bg-md-surface-container-highest text-md-on-surface-variant'
+                      }`}
+                    >
                       {ytAuthStatus?.configured
-                        ? (ytAuthStatus.source === 'env' ? '环境变量已配置' : '已绑定')
+                        ? ytAuthStatus.hasSessionCookies
+                          ? (ytAuthStatus.source === 'env' ? '环境变量已配置' : '已绑定')
+                          : '登录态已失效'
                         : '未绑定 (匿名)'}
                     </span>
                   </div>
                   <p className="text-xs text-md-on-surface-variant mb-4 leading-relaxed">
                     {ytAuthStatus?.configured
-                      ? `已加载 ${ytAuthStatus.cookieCount} 条 Cookie，用于解除机房 IP 人机验证与风控拦截。`
+                      ? ytAuthStatus.hasSessionCookies
+                        ? `已加载 ${ytAuthStatus.cookieCount} 条 Cookie，用于解除机房 IP 人机验证与风控拦截。`
+                        : '当前保存的 Cookie 缺少核心登录态字段，请使用无痕窗口重新登录 YouTube 并粘贴 Cookie。'
                       : '若播放 YouTube 音源时遇到人机验证拦截，可在此粘贴登录态 Cookie 纯文本。'}
                   </p>
                   <button
