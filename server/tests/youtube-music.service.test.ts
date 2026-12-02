@@ -244,11 +244,14 @@ describe("youtube-music.service", () => {
         }
 
         let passedCookiesFile = "";
+        let passedJsRuntime = "";
         setYouTubeMusicTestOverrides({
             config: { enabled: true },
             execYtDlp: async (args) => {
                 const idx = args.indexOf("--cookies");
                 passedCookiesFile = idx >= 0 ? args[idx + 1] : "";
+                const jsIdx = args.indexOf("--js-runtimes");
+                passedJsRuntime = jsIdx >= 0 ? args[jsIdx + 1] : "";
                 return JSON.stringify({
                     id: "dQw4w9WgXcQ",
                     title: "Rick Astley",
@@ -262,9 +265,43 @@ describe("youtube-music.service", () => {
         const testRes = await testYouTubeAuthConnection();
         assert.equal(testRes.ok, true);
         assert.ok(passedCookiesFile.endsWith("youtube-cookies.txt"));
+        assert.match(passedJsRuntime, /^(node|bun):/);
 
         const cleared = clearYouTubeCookies();
         assert.equal(cleared.configured, false);
         assert.equal(getYouTubeAuthStatus().configured, false);
+    });
+
+    it("retries without --js-runtimes when an older yt-dlp rejects that option", async () => {
+        const invocations: string[][] = [];
+        setYouTubeMusicTestOverrides({
+            config: { enabled: true },
+            execYtDlp: async (args) => {
+                invocations.push(args);
+                if (args.includes("--js-runtimes")) {
+                    const err: any = new Error("yt-dlp failed");
+                    err.stderr = "Usage: yt-dlp [OPTIONS] URL\n\nyt-dlp: error: no such option: --js-runtimes";
+                    throw err;
+                }
+                return JSON.stringify({
+                    id: "dQw4w9WgXcQ",
+                    title: "Rick Astley",
+                    duration: 213,
+                    ext: "m4a",
+                    url: "https://example.googlevideo.com/probe",
+                });
+            },
+        });
+
+        const first = await testYouTubeAuthConnection();
+        assert.equal(first.ok, true);
+        assert.equal(invocations.length, 2);
+        assert.equal(invocations[0].includes("--js-runtimes"), true);
+        assert.equal(invocations[1].includes("--js-runtimes"), false);
+
+        const second = await testYouTubeAuthConnection();
+        assert.equal(second.ok, true);
+        assert.equal(invocations.length, 3);
+        assert.equal(invocations[2].includes("--js-runtimes"), false);
     });
 });

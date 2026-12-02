@@ -96,6 +96,7 @@ const singleFlightResolves = createSingleFlightMap<YouTubeMusicResolveResult>();
 const runWithYtDlpLimit = createConcurrencyLimiter(() => getEffectiveConfig().maxConcurrent);
 let botCheckCooldownUntil = 0;
 let ytdlpMissingLogged = false;
+let ytdlpSupportsJsRuntimes = true;
 let testOverrides: YouTubeMusicTestOverrides | null = null;
 
 export function setYouTubeMusicTestOverrides(overrides: YouTubeMusicTestOverrides | null): void {
@@ -104,6 +105,7 @@ export function setYouTubeMusicTestOverrides(overrides: YouTubeMusicTestOverride
     singleFlightResolves.clear();
     botCheckCooldownUntil = 0;
     ytdlpMissingLogged = false;
+    ytdlpSupportsJsRuntimes = true;
 }
 
 function getManagedCookiesFilePath(): string {
@@ -514,8 +516,19 @@ async function searchYouTubeMusicInnerTube(
     return parseYtmSearchResponse(response.data);
 }
 
+function getYtDlpJsRuntimeArg(): string | null {
+    if (!ytdlpSupportsJsRuntimes || !process.execPath) return null;
+    const runtime = (process.versions as Record<string, string | undefined>)?.bun ? "bun" : "node";
+    return `${runtime}:${process.execPath}`;
+}
+
 function buildBaseYtDlpArgs(cfg: YouTubeMusicConfig): string[] {
     const args: string[] = [];
+    // yt-dlp only enables deno by default; authenticated YouTube clients require an explicit Node runtime for EJS solving.
+    const jsRuntime = getYtDlpJsRuntimeArg();
+    if (jsRuntime) {
+        args.push("--js-runtimes", jsRuntime);
+    }
     if (cfg.proxy) {
         args.push("--proxy", cfg.proxy);
     }
@@ -525,7 +538,19 @@ function buildBaseYtDlpArgs(cfg: YouTubeMusicConfig): string[] {
     return args;
 }
 
-async function runYtDlp(args: string[], cfg: YouTubeMusicConfig): Promise<string> {
+function stripJsRuntimesArg(args: string[]): string[] {
+    const filtered: string[] = [];
+    for (let i = 0; i < args.length; i += 1) {
+        if (args[i] === "--js-runtimes") {
+            i += 1;
+            continue;
+        }
+        filtered.push(args[i]);
+    }
+    return filtered;
+}
+
+async function execYtDlpCommand(args: string[], cfg: YouTubeMusicConfig): Promise<string> {
     if (testOverrides?.execYtDlp) {
         return testOverrides.execYtDlp(args, cfg);
     }
@@ -537,6 +562,22 @@ async function runYtDlp(args: string[], cfg: YouTubeMusicConfig): Promise<string
         });
         return stdout;
     });
+}
+
+async function runYtDlp(args: string[], cfg: YouTubeMusicConfig): Promise<string> {
+    try {
+        return await execYtDlpCommand(args, cfg);
+    } catch (err: any) {
+        const errMessage = String(err?.stderr || err?.message || err || "");
+        if (args.includes("--js-runtimes") && /no such option:\s*--js-runtimes/i.test(errMessage)) {
+            ytdlpSupportsJsRuntimes = false;
+            logWarn(TAG, "yt-dlp does not support --js-runtimes; retrying without it", {
+                ytdlpBin: cfg.ytdlpBin,
+            });
+            return execYtDlpCommand(stripJsRuntimesArg(args), cfg);
+        }
+        throw err;
+    }
 }
 
 async function searchViaYtDlp(target: YouTubeSearchTarget, cfg: YouTubeMusicConfig): Promise<YouTubeCandidate[]> {
