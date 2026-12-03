@@ -315,6 +315,7 @@ export function saveYouTubeCookies(rawInput: string):
     fs.writeFileSync(targetPath, parsed.content, { encoding: "utf8", mode: 0o600 });
 
     botCheckCooldownUntil = 0;
+    authTestInflight = null;
     resolvedStreamCache.clear();
     logInfo(TAG, "Saved managed YouTube Music cookies", {
         cookieCount: parsed.cookieCount,
@@ -330,6 +331,7 @@ export function clearYouTubeCookies(): YouTubeAuthStatus {
         fs.unlinkSync(managedPath);
     }
     botCheckCooldownUntil = 0;
+    authTestInflight = null;
     resolvedStreamCache.clear();
     logInfo(TAG, "Cleared managed YouTube Music cookies");
     return getYouTubeAuthStatus();
@@ -345,22 +347,28 @@ export async function testYouTubeAuthConnection(): Promise<{
         return authTestInflight;
     }
 
-    authTestInflight = (async () => {
-        const cfg = getEffectiveConfig();
-        const auth = getYouTubeAuthStatus();
-        if (!cfg.enabled) {
-            return { ok: false, reason: "disabled" as const, message: "YouTube Music 音源未启用", auth };
-        }
-        if (auth.configured && !auth.hasSessionCookies) {
-            return {
-                ok: false,
-                reason: "bot_check" as const,
-                message: "当前保存的 Cookie 缺少核心登录态字段（SID / SAPISID / LOGIN_INFO / __Secure-1PSID），请使用无痕窗口重新登录 YouTube 并粘贴 Cookie",
-                auth,
-            };
-        }
-
+    let pending: Promise<{
+        ok: boolean;
+        reason?: "disabled" | "unavailable" | "bot_check" | "failed";
+        message: string;
+        auth: YouTubeAuthStatus;
+    }> | null = null;
+    pending = (async () => {
         try {
+            const cfg = getEffectiveConfig();
+            const auth = getYouTubeAuthStatus();
+            if (!cfg.enabled) {
+                return { ok: false, reason: "disabled" as const, message: "YouTube Music 音源未启用", auth };
+            }
+            if (auth.configured && !auth.hasSessionCookies) {
+                return {
+                    ok: false,
+                    reason: "bot_check" as const,
+                    message: "当前保存的 Cookie 缺少核心登录态字段（SID / SAPISID / LOGIN_INFO / __Secure-1PSID），请使用无痕窗口重新登录 YouTube 并粘贴 Cookie",
+                    auth,
+                };
+            }
+
             const { stderr } = await extractStreamByVideoIdWithMeta(
                 "__yt_auth_probe__",
                 {
@@ -391,6 +399,8 @@ export async function testYouTubeAuthConnection(): Promise<{
                 auth,
             };
         } catch (err: any) {
+            const cfg = getEffectiveConfig();
+            const auth = getYouTubeAuthStatus();
             const errCode = err?.code;
             const errMessage = String(err?.stderr || err?.message || err || "");
             if (errCode === "ENOENT") {
@@ -418,11 +428,14 @@ export async function testYouTubeAuthConnection(): Promise<{
                 auth,
             };
         } finally {
-            authTestInflight = null;
+            if (authTestInflight === pending) {
+                authTestInflight = null;
+            }
         }
     })();
 
-    return authTestInflight;
+    authTestInflight = pending;
+    return pending;
 }
 
 export function isYouTubeMusicEnabled(): boolean {
@@ -652,11 +665,6 @@ async function execYtDlpCommand(
                 timeout: cfg.timeoutMs,
                 maxBuffer: 8 * 1024 * 1024,
                 killSignal: "SIGKILL",
-                env: {
-                    ...process.env,
-                    // Cap V8 heap for child EJS solver process on low-memory hosts
-                    NODE_OPTIONS: "--max-old-space-size=64",
-                },
             });
             return { stdout: String(stdout || ""), stderr: String(stderr || "") };
         }),

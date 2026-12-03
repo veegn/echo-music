@@ -395,5 +395,23 @@ describe("youtube-music.service", () => {
         assert.equal(testRes.ok, false);
         assert.equal(testRes.reason, "bot_check");
         assert.match(testRes.message, /缺少核心登录态字段/);
+
+        // Saving fresh valid cookies immediately afterwards must NOT return a stale cached authTestInflight result
+        const reSaved = saveYouTubeCookies("SID=fresh_sid; SAPISID=fresh_sapisid; PREF=f4=4000000");
+        assert.equal(reSaved.ok, true);
+        setYouTubeMusicTestOverrides({
+            config: { enabled: true },
+            execYtDlp: async () =>
+                JSON.stringify({
+                    id: "dQw4w9WgXcQ",
+                    title: "Rick Astley",
+                    duration: 213,
+                    ext: "m4a",
+                    url: "https://example.googlevideo.com/fresh-probe",
+                }),
+        });
+        const reTestRes = await testYouTubeAuthConnection();
+        assert.equal(reTestRes.ok, true);
+        assert.equal(reTestRes.auth.hasSessionCookies, true);
     });
 });

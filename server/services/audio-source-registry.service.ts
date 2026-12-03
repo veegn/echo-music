@@ -245,7 +245,12 @@ export async function resolveAudioWithFallback(
         };
     }
 
-    const lastFailureMessage = failures.length > 0 ? failures[failures.length - 1].message : "";
+    const lastFailureMessage =
+        failures.length > 1
+            ? `${failures[0].providerLabel}: ${failures[0].message.trim()}（备用源 ${failures.slice(1).map((f) => f.providerLabel).join(" / ")} 亦无可用播放链接）`
+            : failures.length === 1
+                ? failures[0].message
+                : "";
 
     return {
         ok: false,
