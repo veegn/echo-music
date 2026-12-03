@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronRight, Cloud, HardDrive, ListMusic, Loader2, Radio, RefreshCw, Shuffle } from 'lucide-react';
 import { useStore } from '../store';
-import type { Track, PlaylistEntry, RadioStation } from '../types';
-import { extractPlaylistEntries, normalizePlaylistEntry, extractRadioStations, extractRadioTracks, extractPlaylistSongs, normalizeTrack, formatSinger } from '../utils/music';
+import type { Track, PlaylistEntry } from '../types';
+import { extractPlaylistEntries, normalizePlaylistEntry, extractRadioTracks, extractPlaylistSongs, normalizeTrack, formatSinger } from '../utils/music';
 import SearchBar from './music/SearchBar';
 import TrackList from './music/TrackList';
 
@@ -51,10 +51,8 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
   const [localTracks, setLocalTracks] = useState<Track[]>([]);
 
   const [radioSongs, setRadioSongs] = useState<Track[]>([]);
-  const [radioStations, setRadioStations] = useState<RadioStation[]>([]);
   const [radioError, setRadioError] = useState<string | null>(null);
   const [radioAuthExpired, setRadioAuthExpired] = useState(false);
-  const [selectedRadioId, setSelectedRadioId] = useState<string>(cookie ? '99' : '101');
 
   useEffect(() => {
     setPlaylists([]);
@@ -63,10 +61,8 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
     setSelectedPlaylistId(null);
     setSelectedPlaylistName('');
     setRadioSongs([]);
-    setRadioStations([]);
     setRadioError(null);
     setRadioAuthExpired(false);
-    setSelectedRadioId(cookie ? '99' : '101');
   }, [cookie]);
 
   useEffect(() => {
@@ -76,7 +72,7 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
 
   useEffect(() => {
     if (activeMode !== 'online-radio') return;
-    void loadRadioSongs(cookie ? '99' : '101');
+    void loadRadioSongs();
   }, [activeMode, cookie]);
 
   useEffect(() => {
@@ -169,24 +165,18 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
     }
   };
 
-  const loadRadioSongs = async (radioId = selectedRadioId) => {
+  const loadRadioSongs = async () => {
+    if (!cookie) return;
     const reqSeq = ++radioRequestSeqRef.current;
     setRadioLoading(true);
     setRadioError(null);
     setRadioAuthExpired(false);
     try {
-      const res = await fetch(`/api/qqmusic/radio/songs?id=${encodeURIComponent(radioId)}`, {
-        headers: cookie ? { 'X-QQMusic-Cookie': cookie } : {},
+      const res = await fetch('/api/qqmusic/radio/songs?id=99', {
+        headers: { 'X-QQMusic-Cookie': cookie },
       });
       const data = await res.json();
       if (reqSeq !== radioRequestSeqRef.current) return;
-      const raw = data?.data || data;
-      const stations = extractRadioStations(raw)
-        .filter((s) => s.id)
-        .map((s) => ({ ...s, id: String(s.id), title: String(s.title || '') }) as RadioStation);
-      if (stations.length > 0) {
-        setRadioStations(stations);
-      }
 
       if (!res.ok) {
         const errMessage = typeof data?.error === 'string' && data.error.trim()
@@ -194,11 +184,12 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
           : '加载电台失败';
         setRadioSongs([]);
         setRadioError(errMessage);
-        setRadioAuthExpired(Boolean(data?.authExpired || data?.authRequired || res.status === 401));
+        setRadioAuthExpired(Boolean(data?.authExpired || res.status === 401));
         showToast(errMessage, 'error');
         return;
       }
 
+      const raw = data?.data || data;
       setRadioSongs(extractRadioTracks(raw).map(normalizeTrack));
     } catch {
       if (reqSeq !== radioRequestSeqRef.current) return;
@@ -337,52 +328,19 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
   });
 
   const renderOnlineRadio = () => {
-    const fallbackPublicStation = radioStations.find((s) => String(s.id) !== '99') || { id: '101', title: '随心听' };
-    return (
-      <div className="h-full min-h-0 flex flex-col gap-4">
-        {radioStations.length > 0 && (
-          <div className="shrink-0 flex gap-2 overflow-x-auto pb-1">
-            {radioStations.map((s) => (
-              <button
-                key={s.id}
-                onClick={() => { const id = String(s.id); setSelectedRadioId(id); void loadRadioSongs(id); }}
-                className={`shrink-0 px-4 py-2 rounded-full text-[13px] font-medium transition-colors border ${
-                  String(s.id) === selectedRadioId
-                    ? 'bg-md-primary-container text-md-on-primary-container border-transparent shadow-sm'
-                    : 'bg-md-surface-container hover:bg-md-surface-container-highest text-md-on-surface border-md-outline-variant/30'
-                }`}
-              >
-                <Radio className="w-3.5 h-3.5 inline mr-1.5" />{s.title}
-              </button>
-            ))}
-          </div>
-        )}
-        {renderTrackPanel({
-          title: radioStations.find((s) => String(s.id) === selectedRadioId)?.title || (selectedRadioId === '99' ? '猜你喜欢' : '在线电台'),
-          subtitle: radioSongs.length > 0
-            ? `${radioSongs.length} 首在线电台歌曲`
-            : radioError
-              ? (radioAuthExpired ? '需在设置中重新扫码授权 QQ 音乐，或切换公共电台' : '电台加载异常')
-              : 'QQ 音乐电台歌曲',
-          tracks: radioSongs,
-          loading: radioLoading,
-          errorMessage: radioError,
-          emptyAction: radioAuthExpired && selectedRadioId === '99' ? (
-            <button
-              onClick={() => {
-                const nextId = String(fallbackPublicStation.id);
-                setSelectedRadioId(nextId);
-                void loadRadioSongs(nextId);
-              }}
-              className="px-4 py-2 rounded-full bg-md-primary-container text-md-on-primary-container text-[13px] font-medium hover:bg-md-primary-container/80 transition-colors"
-            >
-              切换到公共电台「{fallbackPublicStation.title}」
-            </button>
-          ) : undefined,
-          onRefresh: () => loadRadioSongs(selectedRadioId),
-        })}
-      </div>
-    );
+    if (!isHost) return <AuthRequired title="在线电台需要授权" />;
+    return renderTrackPanel({
+      title: '在线电台',
+      subtitle: radioSongs.length > 0
+        ? `${radioSongs.length} 首私人电台歌曲`
+        : radioError
+          ? (radioAuthExpired ? '请在设置中重新扫码授权 QQ 音乐' : '电台加载异常')
+          : 'QQ 音乐私人电台歌曲',
+      tracks: radioSongs,
+      loading: radioLoading,
+      errorMessage: radioError,
+      onRefresh: loadRadioSongs,
+    });
   };
 
   const renderOnlinePlaylists = () => {

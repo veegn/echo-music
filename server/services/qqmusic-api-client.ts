@@ -12,7 +12,6 @@ export class QQMusicApiError extends Error {
     code: string;
     authExpired: boolean;
     upstreamCode?: number;
-    stations?: qqUpstream.NormalizedRadioStation[];
 
     constructor(
         message: string,
@@ -21,7 +20,6 @@ export class QQMusicApiError extends Error {
         options: {
             authExpired?: boolean;
             upstreamCode?: number;
-            stations?: qqUpstream.NormalizedRadioStation[];
         } = {},
     ) {
         super(message);
@@ -30,7 +28,6 @@ export class QQMusicApiError extends Error {
         this.code = code;
         this.authExpired = Boolean(options.authExpired);
         this.upstreamCode = options.upstreamCode;
-        this.stations = options.stations;
     }
 }
 
@@ -307,87 +304,62 @@ export async function getSonglistDetail(id: string, roomCookie: string | null): 
 
 export interface RadioSongsResponse {
     tracks: any[];
-    stations: qqUpstream.NormalizedRadioStation[];
     radioId: string;
     songlistCode: number;
 }
 
 export async function getRadioSongs(roomCookie: string | null, radioId = "99"): Promise<RadioSongsResponse> {
-    const normalizedRadioId = String(radioId || "99").trim() || "99";
-    const isPrivateRadio = normalizedRadioId === "99";
+    if (!roomCookie) {
+        throw new QQMusicApiError(
+            "请先绑定房主 QQ 音乐 Cookie 后再使用私人电台",
+            400,
+            "QQMUSIC_COOKIE_REQUIRED",
+        );
+    }
 
-    let result = await runUpstreamCall("/radio", { id: normalizedRadioId }, roomCookie, (cookie) =>
+    const normalizedRadioId = String(radioId || "99").trim() || "99";
+    const result = await runUpstreamCall("/radio", { id: normalizedRadioId }, roomCookie, (cookie) =>
         qqUpstream.fetchRadioTracks(normalizedRadioId, cookie),
     );
 
-    let songlistCode = result?.data?.songlist?.code;
-    let radiolistCode = result?.data?.radiolist?.code;
-    let tracks = result?.data?.songlist?.data?.tracks;
-    let stations = qqUpstream.extractRadioStationsFromPayload(result?.data);
-
-    // Public radio stations work anonymously; if a stale/expired cookie caused an auth error, retry anonymously once.
-    if (!isPrivateRadio && (!Array.isArray(tracks) || tracks.length === 0) && roomCookie && isQQMusicAuthErrorCode(songlistCode)) {
-        logWarn(TAG, "Public radio failed with cookie, retrying anonymously", {
-            radioId: normalizedRadioId,
-            songlistCode,
-        });
-        result = await runUpstreamCall("/radio", { id: normalizedRadioId, anonymousRetry: true }, null, () =>
-            qqUpstream.fetchRadioTracks(normalizedRadioId, null),
-        );
-        songlistCode = result?.data?.songlist?.code;
-        radiolistCode = result?.data?.radiolist?.code;
-        tracks = result?.data?.songlist?.data?.tracks;
-        const retryStations = qqUpstream.extractRadioStationsFromPayload(result?.data);
-        if (retryStations.length > 0) {
-            stations = retryStations;
-        }
-    }
+    const songlistCode = result?.data?.songlist?.code;
+    const tracks = result?.data?.songlist?.data?.tracks;
 
     logInfo(TAG, "Radio response summary", {
         radioId: normalizedRadioId,
         songlistCode,
-        radiolistCode,
         trackCount: Array.isArray(tracks) ? tracks.length : 0,
-        stationCount: stations.length,
     });
 
     if (isQQMusicAuthErrorCode(songlistCode)) {
-        const message = roomCookie
-            ? "QQ 音乐登录已过期，请重新扫码授权"
-            : "私人电台需要绑定 QQ 音乐账号，请先扫码授权";
         logWarn(TAG, "Radio request rejected by QQ Music auth", {
             radioId: normalizedRadioId,
             songlistCode,
-            hasCookie: Boolean(roomCookie),
-            stationCount: stations.length,
         });
         throw new QQMusicApiError(
-            message,
+            "QQ 音乐登录已过期，请重新扫码授权",
             401,
-            roomCookie ? "QQMUSIC_COOKIE_EXPIRED" : "QQMUSIC_COOKIE_REQUIRED",
+            "QQMUSIC_COOKIE_EXPIRED",
             {
-                authExpired: Boolean(roomCookie),
+                authExpired: true,
                 upstreamCode: Number(songlistCode),
-                stations,
             },
         );
     }
 
     if (!Array.isArray(tracks) || tracks.length === 0) {
         throw new QQMusicApiError(
-            isPrivateRadio ? "私人电台暂时没有返回可播放的曲目" : "该电台暂时没有返回可播放的曲目",
+            "私人电台暂时没有返回可播放的曲目",
             502,
             "QQMUSIC_RADIO_EMPTY",
             {
                 upstreamCode: typeof songlistCode === "number" ? songlistCode : undefined,
-                stations,
             },
         );
     }
 
     return {
         tracks,
-        stations,
         radioId: normalizedRadioId,
         songlistCode: typeof songlistCode === "number" ? songlistCode : 0,
     };

@@ -29,28 +29,53 @@ export default function CookieDialog({ isOpen, onClose }: { isOpen: boolean; onC
     }, [isOpen, tab]);
 
     useEffect(() => {
-        let timer: ReturnType<typeof setInterval>;
-        if (isOpen && tab === 'qr' && qr.sig && qr.status !== 0 && qr.status !== 65) {
-            timer = setInterval(async () => {
-                try {
-                    const url = new URL('/api/qqmusic/qrcode/status', window.location.origin);
-                    url.searchParams.set('qrsig', qr.sig);
-                    const res = await fetch(url.toString());
-                    const data = await res.json();
-                    if (data.success) {
-                        const msg = data.status === 66 ? '等待扫描' : data.message;
-                        setQr((p) => ({ ...p, msg, status: data.status }));
-                        if (data.status === 0 && data.cookie) {
-                            setCookie(data.cookie);
-                            showToast('授权成功', 'success');
-                            setTimeout(onClose, 1000);
-                        }
-                    }
-                } catch {}
-            }, 2000);
+        if (!isOpen || tab !== 'qr' || !qr.sig || qr.status === 0 || qr.status === 65) {
+            return;
         }
-        return () => { if (timer) clearInterval(timer); };
-    }, [isOpen, qr.sig, qr.status, setCookie, showToast, onClose, tab]);
+
+        let cancelled = false;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+
+        const pollStatus = async () => {
+            try {
+                const url = new URL('/api/qqmusic/qrcode/status', window.location.origin);
+                url.searchParams.set('qrsig', qr.sig);
+                const res = await fetch(url.toString());
+                const data = await res.json();
+                if (cancelled) return;
+                if (data.success) {
+                    const msg =
+                        data.status === 66
+                            ? '等待扫描'
+                            : data.status === 67
+                                ? '已扫码，请在手机上确认登录'
+                                : data.message;
+                    setQr((p) => (p.sig === qr.sig ? { ...p, msg, status: data.status } : p));
+                    if (data.status === 0 && data.cookie) {
+                        setCookie(data.cookie);
+                        showToast('授权成功', 'success');
+                        setTimeout(onClose, 1000);
+                        return;
+                    }
+                    if (data.status === 65) {
+                        return;
+                    }
+                }
+            } catch {
+                // Keep polling across transient network errors
+            }
+
+            if (!cancelled) {
+                timer = setTimeout(pollStatus, 2000);
+            }
+        };
+
+        timer = setTimeout(pollStatus, 2000);
+        return () => {
+            cancelled = true;
+            if (timer) clearTimeout(timer);
+        };
+    }, [isOpen, qr.sig, tab, setCookie, showToast, onClose]);
 
     const handleManual = async (e: React.FormEvent) => {
         e.preventDefault();

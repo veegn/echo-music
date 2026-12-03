@@ -1,7 +1,6 @@
 import { Router, RequestHandler, Request, Response, NextFunction } from "express";
 import * as qqMusicService from "../services/qqmusic.service.js";
 import * as musicCacheService from "../services/music-cache.service.js";
-import { extractRadioStationsFromPayload } from "../services/qqmusic-upstream.js";
 import { logWarn } from "../logger.js";
 
 const TAG = "QQMusicRoutes";
@@ -32,10 +31,6 @@ function extractRadioTracks(payload: any) {
         payload?.tracks ??
         [];
     return tracks;
-}
-
-function extractRadioStations(payload: any) {
-    return extractRadioStationsFromPayload(payload);
 }
 
 /** Extract QQ Music cookie from X-QQMusic-Cookie header. */
@@ -106,29 +101,19 @@ export default function createQQMusicRouter(): Router {
     }));
 
     router.get("/radio/songs", asyncHandler(async (req, res) => {
-        const radioId = String(req.query.id || "99").trim() || "99";
         const cookie = getCookie(req);
-        if (radioId === "99" && !cookie) {
-            return res.status(400).json({
-                error: "私人电台需要绑定 QQ 音乐账号，请先在设置中扫码授权，或切换到公共电台",
-                code: "QQMUSIC_COOKIE_REQUIRED",
-                authRequired: true,
-                tracks: [],
-                stations: [],
-                data: { tracks: [], stations: [] },
-            });
+        if (!cookie) {
+            return badRequest(res, "QQMusic cookie is required for radio songs");
         }
 
         try {
-            const result = await qqMusicService.getRadioSongs(cookie, radioId);
+            const result = await qqMusicService.getRadioSongs(cookie, "99");
             const tracks = Array.isArray(result) ? result : extractRadioTracks(result);
-            const stations = Array.isArray(result?.stations) ? result.stations : extractRadioStations(result);
 
             res.json({
                 tracks,
-                stations,
-                radioId: result?.radioId ?? radioId,
-                data: { tracks, stations },
+                radioId: result?.radioId ?? "99",
+                data: { tracks },
             });
         } catch (err) {
             if (err instanceof qqMusicService.QQMusicApiError) {
@@ -138,8 +123,7 @@ export default function createQQMusicRouter(): Router {
                     authExpired: err.authExpired,
                     upstreamCode: err.upstreamCode,
                     tracks: [],
-                    stations: err.stations ?? [],
-                    data: { tracks: [], stations: err.stations ?? [] },
+                    data: { tracks: [] },
                 });
             }
             throw err;

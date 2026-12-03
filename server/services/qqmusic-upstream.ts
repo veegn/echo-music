@@ -454,67 +454,7 @@ export async function fetchSonglistDetail(id: string, cookie?: string | null) {
     return { data: res.data };
 }
 
-export interface NormalizedRadioStation {
-    id: string;
-    title: string;
-    groupTitle?: string;
-    picUrl?: string;
-}
-
-export function extractRadioStationsFromPayload(payload: any): NormalizedRadioStation[] {
-    const rawList =
-        payload?.radiolist?.data?.radio_list ??
-        payload?.data?.radiolist?.data?.radio_list ??
-        payload?.radio_list ??
-        payload?.stations ??
-        [];
-
-    if (!Array.isArray(rawList)) {
-        return [];
-    }
-
-    const seen = new Set<string>();
-    const stations: NormalizedRadioStation[] = [];
-
-    const appendStation = (item: any, groupTitle?: string) => {
-        if (!item || typeof item !== "object") return;
-        const rawId = item.id ?? item.radioId ?? item.radio_id;
-        const id = rawId !== undefined && rawId !== null ? String(rawId).trim() : "";
-        const title = String(item.title || item.name || item.radioName || "").trim();
-        if (!id || !title || seen.has(id)) return;
-        seen.add(id);
-        stations.push({
-            id,
-            title,
-            ...(groupTitle ? { groupTitle } : {}),
-            ...(item.pic_url || item.picUrl ? { picUrl: String(item.pic_url || item.picUrl) } : {}),
-        });
-    };
-
-    for (const entry of rawList) {
-        if (!entry || typeof entry !== "object") continue;
-        const nested = Array.isArray(entry.list)
-            ? entry.list
-            : Array.isArray(entry.radioList)
-                ? entry.radioList
-                : Array.isArray(entry.radio_list)
-                    ? entry.radio_list
-                    : null;
-
-        if (nested) {
-            const groupTitle = String(entry.title || entry.name || "").trim() || undefined;
-            for (const station of nested) {
-                appendStation(station, groupTitle);
-            }
-        } else {
-            appendStation(entry);
-        }
-    }
-
-    return stations;
-}
-
-export async function fetchRadioTracks(radioId: string, cookie?: string | null) {
+export async function fetchRadioTracks(radioId = "99", cookie?: string | null) {
     const numericId = Number(radioId || "99");
     const res = await postMusicu(
         {
@@ -525,13 +465,6 @@ export async function fetchRadioTracks(radioId: string, cookie?: string | null) 
                     id: Number.isFinite(numericId) && numericId > 0 ? numericId : 99,
                     firstplay: 1,
                     num: 15,
-                },
-            },
-            radiolist: {
-                module: "pf.radiosvr",
-                method: "GetRadiolist",
-                param: {
-                    ct: "24",
                 },
             },
         },

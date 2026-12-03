@@ -398,6 +398,22 @@ export async function checkQrStatus(
             logWarn(TAG, "QR context not found or expired", { qrsig: `${qrsig.slice(0, 10)}...` });
             return { status: 65, message: "二维码已过期，请刷新二维码重试" };
         }
+
+        if (ctx.exchangeResult) {
+            logInfo(TAG, "Returning cached QR exchange result", {
+                hasCookie: !!ctx.exchangeResult.cookie,
+                status: ctx.exchangeResult.status,
+            });
+            return ctx.exchangeResult;
+        }
+
+        if (ctx.exchangeInProgress) {
+            logInfo(TAG, "QR cookie exchange already in progress; waiting for completion", {
+                elapsedMs: Date.now() - (ctx.exchangeStartedAt || Date.now()),
+            });
+            return { status: 68, message: "正在完成登录授权，请稍候..." };
+        }
+
         const xloginUrl = ctx.xloginUrl || buildPopupLoginUrl();
         const ptqrtoken = hash33(qrsig);
 
@@ -461,31 +477,35 @@ export async function checkQrStatus(
             hasExchangeResult: !!ctx?.exchangeResult,
         });
         if (statusCode !== 0) {
-            if (statusCode === 65 || statusCode === 67) {
+            // 65 = expired, 68 = login rejected by user on phone.
+            // 66 = waiting for scan, 67 = scanned / awaiting confirmation on phone (MUST keep context).
+            if (statusCode === 65) {
                 qrContextMap.delete(qrsig);
+            } else if (statusCode === 68) {
+                qrContextMap.delete(qrsig);
+                return { status: 65, message: statusMessage || "已取消登录，请刷新二维码重试" };
             }
             return { status: statusCode, message: statusMessage };
         }
 
-        if (ctx?.exchangeResult) {
+        const latestCtx = qrContextMap.get(qrsig) ?? ctx;
+        if (latestCtx.exchangeResult) {
             logInfo(TAG, "Returning cached QR exchange result", {
-                hasCookie: !!ctx.exchangeResult.cookie,
-                status: ctx.exchangeResult.status,
+                hasCookie: !!latestCtx.exchangeResult.cookie,
+                status: latestCtx.exchangeResult.status,
             });
-            return ctx.exchangeResult;
+            return latestCtx.exchangeResult;
         }
 
-        if (ctx?.exchangeInProgress) {
+        if (latestCtx.exchangeInProgress) {
             logWarn(TAG, "QR cookie exchange already in progress; suppressing duplicate exchange", {
-                elapsedMs: Date.now() - (ctx.exchangeStartedAt || Date.now()),
+                elapsedMs: Date.now() - (latestCtx.exchangeStartedAt || Date.now()),
             });
-            return { status: 68, message: "Cookie exchange in progress, please wait" };
+            return { status: 68, message: "正在完成登录授权，请稍候..." };
         }
 
-        if (ctx) {
-            ctx.exchangeInProgress = true;
-            ctx.exchangeStartedAt = Date.now();
-        }
+        latestCtx.exchangeInProgress = true;
+        latestCtx.exchangeStartedAt = Date.now();
 
         logInfo(TAG, "QR scanned, starting cookie exchange", { jumpUrl: parts[2] });
 
