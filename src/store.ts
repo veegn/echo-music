@@ -6,6 +6,15 @@ export interface ToastMessage {
   id: number;
 }
 
+export type AuthPlatform = 'qqmusic' | 'youtube';
+
+export interface AuthExpiryAlert {
+  platform: AuthPlatform;
+  message: string;
+  detectedAt: number;
+  dismissed?: boolean;
+}
+
 /** Minimal song info needed to request playback */
 export interface SongInfo {
   songmid: string;
@@ -69,9 +78,15 @@ interface AppState {
   /** Song waiting to be picked up by Player */
   pendingPlaySong: PendingPlay | null;
 
+  /** Active cookie expiry / auth alerts per platform */
+  authAlerts: Partial<Record<AuthPlatform, AuthExpiryAlert>>;
+
   showToast: (message: string, type?: 'info' | 'success' | 'error') => void;
   clearToast: () => void;
   setCookie: (cookie: string) => void;
+  reportAuthExpired: (platform: AuthPlatform, message: string) => void;
+  clearAuthExpired: (platform: AuthPlatform) => void;
+  dismissAuthAlert: (platform: AuthPlatform) => void;
   joinRoom: (roomId: string) => boolean;
   leaveRoom: () => void;
 
@@ -150,6 +165,7 @@ export const useStore = create<AppState>((set, get) => ({
   roomId: loadInitialRoomId(),
   cookie: loadCookie(),
   pendingPlaySong: null,
+  authAlerts: {},
 
   showToast: (message, type = 'info') => {
     const id = Date.now();
@@ -169,7 +185,54 @@ export const useStore = create<AppState>((set, get) => ({
         localStorage.removeItem(COOKIE_KEY);
       }
     } catch {}
-    set({ cookie });
+    set((state) => {
+      const nextAlerts = { ...state.authAlerts };
+      delete nextAlerts.qqmusic;
+      return { cookie, authAlerts: nextAlerts };
+    });
+  },
+
+  reportAuthExpired: (platform, message) => {
+    const cleanMessage = message.trim() || (platform === 'qqmusic' ? 'QQ 音乐登录已过期，请重新扫码授权' : 'YouTube Music Cookie 已失效，请重新导入');
+    set((state) => {
+      const prev = state.authAlerts[platform];
+      if (prev && !prev.dismissed && prev.message === cleanMessage) {
+        return state;
+      }
+      return {
+        authAlerts: {
+          ...state.authAlerts,
+          [platform]: {
+            platform,
+            message: cleanMessage,
+            detectedAt: Date.now(),
+            dismissed: false,
+          },
+        },
+      };
+    });
+  },
+
+  clearAuthExpired: (platform) => {
+    set((state) => {
+      if (!state.authAlerts[platform]) return state;
+      const nextAlerts = { ...state.authAlerts };
+      delete nextAlerts[platform];
+      return { authAlerts: nextAlerts };
+    });
+  },
+
+  dismissAuthAlert: (platform) => {
+    set((state) => {
+      const prev = state.authAlerts[platform];
+      if (!prev || prev.dismissed) return state;
+      return {
+        authAlerts: {
+          ...state.authAlerts,
+          [platform]: { ...prev, dismissed: true },
+        },
+      };
+    });
   },
 
   joinRoom: (rawRoomId) => {

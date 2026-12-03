@@ -52,6 +52,49 @@ export default function createQQMusicRouter(): Router {
         res.json(await qqMusicService.verifyCookie(cookie));
     }));
 
+    router.get("/auth/status", asyncHandler(async (req, res) => {
+        const cookie = getCookie(req);
+        if (!cookie) {
+            return res.json({
+                configured: false,
+                valid: false,
+                authExpired: false,
+                message: "未绑定 QQ 音乐 Cookie",
+            });
+        }
+
+        const formatCheck = await qqMusicService.verifyCookie(cookie);
+        const uin = qqMusicService.extractUin(cookie);
+        if (!formatCheck.success || !uin) {
+            return res.json({
+                configured: true,
+                valid: false,
+                authExpired: true,
+                uin: uin || null,
+                message: "QQ 音乐 Cookie 缺少登录态字段，请重新扫码授权",
+            });
+        }
+
+        const profileCheck = await qqMusicService.getUserSonglist(uin, cookie);
+        if (profileCheck?.authExpired) {
+            return res.json({
+                configured: true,
+                valid: false,
+                authExpired: true,
+                uin,
+                message: profileCheck.error || "QQ 音乐登录已过期，请重新扫码授权",
+            });
+        }
+
+        return res.json({
+            configured: true,
+            valid: !profileCheck?.error,
+            authExpired: false,
+            degraded: Boolean(profileCheck?.error),
+            uin,
+        });
+    }));
+
     router.get("/search", asyncHandler(async (req, res) => {
         const { key, pageNo = 1, pageSize = 20 } = req.query;
         if (!key) return badRequest(res, "Search keyword is required");

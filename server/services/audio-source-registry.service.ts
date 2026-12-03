@@ -27,9 +27,23 @@ export interface AudioSourceSettingsState {
     sources: RegisteredAudioSourceInfo[];
 }
 
+export interface PlatformAuthAlert {
+    platform: "qqmusic" | "youtube";
+    message: string;
+}
+
 export type RegistryResolveResult =
-    | (Extract<AudioSourceResolveResult, { ok: true }> & { providerId: string; providerLabel: string })
-    | { ok: false; reason: "superseded" | "failed"; message: string };
+    | (Extract<AudioSourceResolveResult, { ok: true }> & {
+        providerId: string;
+        providerLabel: string;
+        authAlerts?: PlatformAuthAlert[];
+    })
+    | {
+        ok: false;
+        reason: "superseded" | "failed";
+        message: string;
+        authAlerts?: PlatformAuthAlert[];
+    };
 
 const cacheAudioSourceProvider: AudioSourceProvider = {
     id: "cache",
@@ -197,6 +211,7 @@ export async function resolveAudioWithFallback(
 ): Promise<RegistryResolveResult> {
     const priority = getEffectiveAudioSourcePriority();
     const failures: Array<{ providerId: string; providerLabel: string; reason?: string; message: string }> = [];
+    const authAlerts: PlatformAuthAlert[] = [];
 
     for (const sourceId of priority) {
         if (isSuperseded()) {
@@ -218,6 +233,7 @@ export async function resolveAudioWithFallback(
                 ...result,
                 providerId: provider.id,
                 providerLabel: provider.label,
+                ...(authAlerts.length > 0 ? { authAlerts } : {}),
             };
         } else if (!result.skipped && result.message) {
             failures.push({
@@ -226,6 +242,11 @@ export async function resolveAudioWithFallback(
                 reason: result.reason,
                 message: result.message,
             });
+            if (provider.id === "youtube" && result.reason === "bot_check") {
+                authAlerts.push({ platform: "youtube", message: result.message });
+            } else if (provider.id === "qqmusic" && result.reason === "auth_expired") {
+                authAlerts.push({ platform: "qqmusic", message: result.message });
+            }
         }
     }
 
@@ -242,6 +263,7 @@ export async function resolveAudioWithFallback(
             ok: false,
             reason: "failed",
             message: `${prioritizedFailure.message}${suffix}`,
+            ...(authAlerts.length > 0 ? { authAlerts } : {}),
         };
     }
 
@@ -258,6 +280,7 @@ export async function resolveAudioWithFallback(
         message:
             lastFailureMessage ||
             "No configured audio source returned a playable URL. Try binding a valid cookie or enabling another public music source.",
+        ...(authAlerts.length > 0 ? { authAlerts } : {}),
     };
 }
 

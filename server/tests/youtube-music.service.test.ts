@@ -267,11 +267,28 @@ describe("youtube-music.service", () => {
 
         const testRes = await testYouTubeAuthConnection();
         assert.equal(testRes.ok, true);
+        assert.equal(testRes.auth.authExpired, false);
         assert.ok(passedCookiesFile.endsWith("youtube-cookies.txt"));
         assert.match(passedJsRuntime, /^(node|bun):/);
 
+        // Simulate bot_check marking configured cookies as expired
+        setYouTubeMusicTestOverrides({
+            config: { enabled: true },
+            execYtDlp: async () => {
+                const err: any = new Error("Command failed");
+                err.stderr = "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you're not a bot.";
+                throw err;
+            },
+        });
+        const expiredTest = await testYouTubeAuthConnection();
+        assert.equal(expiredTest.ok, false);
+        assert.equal(expiredTest.auth.authExpired, true);
+        assert.ok(expiredTest.auth.lastAuthError);
+        assert.equal(getYouTubeAuthStatus().authExpired, true);
+
         const cleared = clearYouTubeCookies();
         assert.equal(cleared.configured, false);
+        assert.equal(cleared.authExpired, false);
         assert.equal(getYouTubeAuthStatus().configured, false);
     });
 

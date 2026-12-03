@@ -30,7 +30,7 @@ const panelModes = [
 ];
 
 export default function MusicPanel({ isHost }: { isHost: boolean }) {
-  const { cookie, showToast, requestPlay } = useStore();
+  const { cookie, showToast, requestPlay, reportAuthExpired, clearAuthExpired } = useStore();
   const fetchHostPlaylistsInFlight = useRef(false);
   const radioRequestSeqRef = useRef(0);
 
@@ -110,9 +110,13 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
         const msg = data?.error || '加载歌单失败';
         setPlaylists([]);
         setPlaylistsError(msg);
+        if (data?.authExpired || res.status === 401) {
+          reportAuthExpired('qqmusic', msg);
+        }
         showToast(msg, 'error');
         return;
       }
+      clearAuthExpired('qqmusic');
       const entries = extractPlaylistEntries(data).map(normalizePlaylistEntry);
       setPlaylists(entries);
     } catch {
@@ -182,13 +186,18 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
         const errMessage = typeof data?.error === 'string' && data.error.trim()
           ? data.error
           : '加载电台失败';
+        const isExpired = Boolean(data?.authExpired || res.status === 401);
         setRadioSongs([]);
         setRadioError(errMessage);
-        setRadioAuthExpired(Boolean(data?.authExpired || res.status === 401));
+        setRadioAuthExpired(isExpired);
+        if (isExpired) {
+          reportAuthExpired('qqmusic', errMessage);
+        }
         showToast(errMessage, 'error');
         return;
       }
 
+      clearAuthExpired('qqmusic');
       const raw = data?.data || data;
       setRadioSongs(extractRadioTracks(raw).map(normalizeTrack));
     } catch {

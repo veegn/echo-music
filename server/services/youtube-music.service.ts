@@ -45,6 +45,9 @@ export interface YouTubeAuthStatus {
     cookieCount: number;
     hasSessionCookies: boolean;
     updatedAt: string | null;
+    authExpired: boolean;
+    lastAuthError: string | null;
+    lastAuthErrorAt: string | null;
 }
 
 export { parseDurationText };
@@ -101,9 +104,21 @@ let authTestInflight: Promise<{
     auth: YouTubeAuthStatus;
 }> | null = null;
 let botCheckCooldownUntil = 0;
+let lastYouTubeAuthError: string | null = null;
+let lastYouTubeAuthErrorAt: string | null = null;
 let ytdlpMissingLogged = false;
 let ytdlpSupportsJsRuntimes = true;
 let testOverrides: YouTubeMusicTestOverrides | null = null;
+
+function recordYouTubeAuthFailure(message: string): void {
+    lastYouTubeAuthError = message;
+    lastYouTubeAuthErrorAt = new Date().toISOString();
+}
+
+function clearYouTubeAuthFailure(): void {
+    lastYouTubeAuthError = null;
+    lastYouTubeAuthErrorAt = null;
+}
 
 export function setYouTubeMusicTestOverrides(overrides: YouTubeMusicTestOverrides | null): void {
     testOverrides = overrides;
@@ -112,6 +127,7 @@ export function setYouTubeMusicTestOverrides(overrides: YouTubeMusicTestOverride
     knownTrackMetaCache.clear();
     authTestInflight = null;
     botCheckCooldownUntil = 0;
+    clearYouTubeAuthFailure();
     ytdlpMissingLogged = false;
     ytdlpSupportsJsRuntimes = true;
 }
@@ -254,6 +270,32 @@ export function normalizeYouTubeCookiesInput(rawInput: string): {
 }
 
 export function getYouTubeAuthStatus(): YouTubeAuthStatus {
+    const buildStatus = (
+        configured: boolean,
+        source: "env" | "settings" | "none",
+        cookieCount: number,
+        hasSessionCookies: boolean,
+        updatedAt: string | null,
+    ): YouTubeAuthStatus => {
+        const missingSession = configured && !hasSessionCookies;
+        const authExpired = missingSession || (configured && Boolean(lastYouTubeAuthError));
+        const lastAuthError = missingSession
+            ? "当前保存的 YouTube Cookie 缺少核心登录态字段，已失效，请重新导入"
+            : configured
+                ? lastYouTubeAuthError
+                : null;
+        return {
+            configured,
+            source,
+            cookieCount,
+            hasSessionCookies,
+            updatedAt,
+            authExpired,
+            lastAuthError,
+            lastAuthErrorAt: authExpired ? lastYouTubeAuthErrorAt || updatedAt : null,
+        };
+    };
+
     const base = readAudioSourcesConfig().youtube;
     if (base.cookiesFile) {
         let stats = { cookieCount: 0, hasSessionCookies: false };
@@ -266,13 +308,7 @@ export function getYouTubeAuthStatus(): YouTubeAuthStatus {
         } catch {
             // ignore stat/read error on env path
         }
-        return {
-            configured: true,
-            source: "env",
-            cookieCount: stats.cookieCount,
-            hasSessionCookies: stats.hasSessionCookies,
-            updatedAt,
-        };
+        return buildStatus(true, "env", stats.cookieCount, stats.hasSessionCookies, updatedAt);
     }
 
     const managedPath = getManagedCookiesFilePath();
@@ -281,25 +317,13 @@ export function getYouTubeAuthStatus(): YouTubeAuthStatus {
             const raw = fs.readFileSync(managedPath, "utf8");
             const stats = inspectCookiesContent(raw);
             const mtime = fs.statSync(managedPath).mtime.toISOString();
-            return {
-                configured: stats.cookieCount > 0,
-                source: "settings",
-                cookieCount: stats.cookieCount,
-                hasSessionCookies: stats.hasSessionCookies,
-                updatedAt: mtime,
-            };
+            return buildStatus(stats.cookieCount > 0, "settings", stats.cookieCount, stats.hasSessionCookies, mtime);
         } catch {
-            return { configured: false, source: "none", cookieCount: 0, hasSessionCookies: false, updatedAt: null };
+            return buildStatus(false, "none", 0, false, null);
         }
     }
 
-    return {
-        configured: false,
-        source: "none",
-        cookieCount: 0,
-        hasSessionCookies: false,
-        updatedAt: null,
-    };
+    return buildStatus(false, "none", 0, false, null);
 }
 
 export function saveYouTubeCookies(rawInput: string):
@@ -315,6 +339,7 @@ export function saveYouTubeCookies(rawInput: string):
     fs.writeFileSync(targetPath, parsed.content, { encoding: "utf8", mode: 0o600 });
 
     botCheckCooldownUntil = 0;
+    clearYouTubeAuthFailure();
     authTestInflight = null;
     resolvedStreamCache.clear();
     logInfo(TAG, "Saved managed YouTube Music cookies", {
@@ -331,6 +356,7 @@ export function clearYouTubeCookies(): YouTubeAuthStatus {
         fs.unlinkSync(managedPath);
     }
     botCheckCooldownUntil = 0;
+    clearYouTubeAuthFailure();
     authTestInflight = null;
     resolvedStreamCache.clear();
     logInfo(TAG, "Cleared managed YouTube Music cookies");
@@ -384,19 +410,22 @@ export async function testYouTubeAuthConnection(): Promise<{
             );
 
             if (auth.configured && /\[debug\]/i.test(stderr) && !/found youtube account cookies/i.test(stderr)) {
+                const msg = "YouTube Cookie 已失效或未被识别，请使用无痕窗口重新登录并粘贴 Cookie";
+                recordYouTubeAuthFailure(msg);
                 return {
                     ok: false,
                     reason: "bot_check" as const,
-                    message: "yt-dlp 未识别到有效的 YouTube 登录态 Cookie（可能已过期或失效），请使用无痕窗口重新登录并粘贴 Cookie",
-                    auth,
+                    message: msg,
+                    auth: getYouTubeAuthStatus(),
                 };
             }
 
             botCheckCooldownUntil = 0;
+            clearYouTubeAuthFailure();
             return {
                 ok: true,
                 message: auth.configured ? "YouTube 授权有效，可正常提取音频流" : "当前网络无需授权即可正常提取音频流",
-                auth,
+                auth: getYouTubeAuthStatus(),
             };
         } catch (err: any) {
             const cfg = getEffectiveConfig();
@@ -412,13 +441,17 @@ export async function testYouTubeAuthConnection(): Promise<{
                 };
             }
             if (isBotCheckErrorMessage(errMessage)) {
+                const msg = auth.configured
+                    ? "YouTube Cookie 已失效并触发人机验证拦截，请使用无痕窗口重新导出最新登录态 Cookie"
+                    : "YouTube 触发了人机验证，请粘贴登录后的 Cookie 纯文本再测试";
+                if (auth.configured) {
+                    recordYouTubeAuthFailure(msg);
+                }
                 return {
                     ok: false,
                     reason: "bot_check" as const,
-                    message: auth.configured
-                        ? "当前 Cookie 仍被 YouTube 人机验证拦截，请使用无痕窗口重新导出最新登录态 Cookie 或检查代理"
-                        : "YouTube 触发了人机验证，请粘贴登录后的 Cookie 纯文本再测试",
-                    auth,
+                    message: msg,
+                    auth: getYouTubeAuthStatus(),
                 };
             }
             return {
@@ -846,6 +879,7 @@ export async function resolveYouTubeAudio(
             }
 
             const audio = await extractStreamByVideoId(songmid, best, cfg);
+            clearYouTubeAuthFailure();
             resolvedStreamCache.set(songmid, audio);
 
             logInfo(TAG, "Resolved YouTube Music audio stream", {
@@ -877,6 +911,12 @@ export async function resolveYouTubeAudio(
 
             if (isBotCheckErrorMessage(errMessage)) {
                 botCheckCooldownUntil = Date.now() + BOT_CHECK_COOLDOWN_MS;
+                const msg = cfg.cookiesFile
+                    ? "YouTube Cookie 已失效或触发人机验证，请在「设置 → YouTube Music 授权」重新粘贴登录态 Cookie"
+                    : "YouTube 触发了人机验证，请在「设置 → YouTube Music 授权」绑定 Cookie 后重试";
+                if (cfg.cookiesFile) {
+                    recordYouTubeAuthFailure(msg);
+                }
                 logWarn(TAG, "YouTube triggered anti-bot check during audio extraction", {
                     songmid,
                     hasCookiesFile: Boolean(cfg.cookiesFile),
@@ -884,9 +924,7 @@ export async function resolveYouTubeAudio(
                 return {
                     ok: false,
                     reason: "bot_check",
-                    message: cfg.cookiesFile
-                        ? "YouTube 触发了人机验证（当前 Cookie 可能已失效），请在「设置 → YouTube Music 授权」重新粘贴登录态 Cookie 后重试"
-                        : "YouTube 触发了人机验证，请在「设置 → YouTube Music 授权」绑定 Cookie 后重试",
+                    message: msg,
                 };
             }
 

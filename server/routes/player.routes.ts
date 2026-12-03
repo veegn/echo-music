@@ -237,6 +237,7 @@ export default function createPlayerRouter(): Router {
                     error: result.message || "Failed to resolve playback URL",
                     playable: false,
                     song: playbackService.toPublicSong(playbackService.getCurrentSong(clientId)),
+                    ...(result.authAlerts?.length ? { authAlerts: result.authAlerts } : {}),
                 });
                 return;
             }
@@ -248,6 +249,7 @@ export default function createPlayerRouter(): Router {
                 playUrl: result.playUrl,
                 song: playbackService.toPublicSong(currentResolved),
                 room: roomId ? playbackService.getRoomSnapshot(roomId, clientId) : null,
+                ...(result.authAlerts?.length ? { authAlerts: result.authAlerts } : {}),
             });
 
             scheduleBackgroundCacheSong(clientId, roomId, song, currentResolved, result.cacheOptions);
@@ -337,6 +339,7 @@ export default function createPlayerRouter(): Router {
                     res.status(statusCode).json({
                         error: playResult.message || "播放链接解析失败",
                         playable: false,
+                        ...(playResult.authAlerts?.length ? { authAlerts: playResult.authAlerts } : {}),
                     });
                     return;
                 }
@@ -347,6 +350,7 @@ export default function createPlayerRouter(): Router {
                     playUrl: playResult.playUrl,
                     song: playbackService.toPublicSong(currentResolved),
                     room: playbackService.getRoomSnapshot(roomId, clientId),
+                    ...(playResult.authAlerts?.length ? { authAlerts: playResult.authAlerts } : {}),
                 });
                 scheduleBackgroundCacheSong(clientId, roomId, song, currentResolved, playResult.cacheOptions);
                 return;
@@ -413,6 +417,7 @@ export default function createPlayerRouter(): Router {
                 error: result.message || "播放链接解析失败",
                 playable: false,
                 room: playbackService.getRoomSnapshot(roomId, clientId),
+                ...(result.authAlerts?.length ? { authAlerts: result.authAlerts } : {}),
             });
             return;
         }
@@ -425,6 +430,7 @@ export default function createPlayerRouter(): Router {
             playUrl: result.playUrl,
             song: playbackService.toPublicSong(currentResolved),
             room: playbackService.getRoomSnapshot(roomId, clientId),
+            ...(result.authAlerts?.length ? { authAlerts: result.authAlerts } : {}),
         });
 
         scheduleBackgroundCacheSong(clientId, roomId, shifted.track, currentResolved, result.cacheOptions);

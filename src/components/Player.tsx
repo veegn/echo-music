@@ -110,7 +110,30 @@ function getAudioSourceMeta(song: SongInfo | null): AudioSourceBadgeMeta | null 
 }
 
 export default function Player({ activeTab, setActiveTab }: PlayerProps) {
-  const { clientId, roomId, cookie, showToast, pendingPlaySong, consumePlayRequest, joinRoom, leaveRoom } = useStore();
+  const {
+    clientId,
+    roomId,
+    cookie,
+    showToast,
+    pendingPlaySong,
+    consumePlayRequest,
+    joinRoom,
+    leaveRoom,
+    reportAuthExpired,
+    clearAuthExpired,
+  } = useStore();
+
+  const applyAuthAlerts = useCallback((payload: any) => {
+    const alerts = Array.isArray(payload?.authAlerts) ? payload.authAlerts : [];
+    for (const alert of alerts) {
+      if ((alert?.platform === 'qqmusic' || alert?.platform === 'youtube') && typeof alert?.message === 'string') {
+        reportAuthExpired(alert.platform, alert.message);
+      }
+    }
+    if (payload?.song?.playSource === 'youtube') {
+      clearAuthExpired('youtube');
+    }
+  }, [clearAuthExpired, reportAuthExpired]);
   const [currentSong, setCurrentSong] = useState<SongInfo | null>(null);
   const [duration, setDuration] = useState(0);
   const [resolvingPlay, setResolvingPlay] = useState(false);
@@ -494,6 +517,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
       if (requestSeq !== playRequestSeq.current) return;
       resolvingPlayRef.current = false;
       setResolvingPlay(false);
+      applyAuthAlerts(data);
       if (data.room) {
         setRoomState(data.room);
       }
@@ -576,6 +600,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
         body: JSON.stringify({ action: 'add', song, playNext }),
       });
       const data = await res.json();
+      applyAuthAlerts(data);
       if (data.room) {
         setRoomState(data.room);
       }
@@ -614,6 +639,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
         body: JSON.stringify({ action, queueId }),
       });
       const data = await res.json();
+      applyAuthAlerts(data);
       if (data.room) {
         setRoomState(data.room);
       }
@@ -679,8 +705,13 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => null);
-        return { played: false, authExpired: Boolean(errData?.authExpired || res.status === 401) };
+        const authExpired = Boolean(errData?.authExpired || res.status === 401);
+        if (authExpired) {
+          reportAuthExpired('qqmusic', errData?.error || 'QQ 音乐登录已过期，请重新扫码授权');
+        }
+        return { played: false, authExpired };
       }
+      clearAuthExpired('qqmusic');
       const data = await res.json();
       const raw = data.data || data;
       const tracks = extractRadioTracks(raw).map(normalizeTrack).filter((track) => track.songmid);
@@ -741,6 +772,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
           },
         });
         const nextData = await nextRes.json();
+        applyAuthAlerts(nextData);
         if (nextRes.status === 403) {
           showToast(nextData?.error || '当前仅房主可切歌', 'error');
           return;

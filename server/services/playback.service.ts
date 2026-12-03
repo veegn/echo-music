@@ -81,8 +81,18 @@ let lastSessionPruneAt = 0;
 export type { CachePlaybackOptions };
 
 export type ResolvePlaybackResult =
-    | { ok: true; playUrl: string; cacheOptions?: CachePlaybackOptions }
-    | { ok: false; reason: "superseded" | "failed" | "forbidden"; message?: string };
+    | {
+        ok: true;
+        playUrl: string;
+        cacheOptions?: CachePlaybackOptions;
+        authAlerts?: audioSourceRegistry.PlatformAuthAlert[];
+    }
+    | {
+        ok: false;
+        reason: "superseded" | "failed" | "forbidden";
+        message?: string;
+        authAlerts?: audioSourceRegistry.PlatformAuthAlert[];
+    };
 
 export function normalizeRoomId(raw?: unknown): string {
     const value = typeof raw === "string" ? raw.trim() : "";
@@ -776,6 +786,7 @@ export async function resolveDirectPlayback(
                 ok: false,
                 reason: "failed",
                 message: resolved.message,
+                ...(resolved.authAlerts?.length ? { authAlerts: resolved.authAlerts } : {}),
             };
         }
 
@@ -803,6 +814,7 @@ export async function resolveDirectPlayback(
             ok: true,
             playUrl: resolved.playUrl,
             cacheOptions: resolved.cacheOptions,
+            ...(resolved.authAlerts?.length ? { authAlerts: resolved.authAlerts } : {}),
         };
     } catch (err) {
         logError(TAG, "Failed to resolve playback", err as Error, { clientId: cleanClientId, songmid });

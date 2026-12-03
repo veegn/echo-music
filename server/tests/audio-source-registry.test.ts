@@ -238,6 +238,8 @@ describe("audio-source-registry & shared primitives", () => {
             if (!res.ok) {
                 assert.match(res.message || "", /人机验证/);
                 assert.match(res.message || "", /QQ 音乐/);
+                assert.equal(res.authAlerts?.length, 1);
+                assert.equal(res.authAlerts?.[0].platform, "youtube");
             }
         } finally {
             registry.registerAudioSourceProvider(origYoutube);

@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Music, Library, X, Settings, Radio, Loader2 } from 'lucide-react';
-import { useStore } from './store';
+import { Music, Library, X, Settings, Radio, Loader2, ShieldAlert } from 'lucide-react';
+import { useStore, type AuthExpiryAlert } from './store';
 import Player from './components/Player';
 import type { YouTubeAuthStatus } from './components/dialogs/YouTubeAuthDialog';
 import { extractQQMusicUin } from './utils/qqMusicCookie';
@@ -15,7 +15,7 @@ const AudioSourceSettings = lazy(() => import('./components/AudioSourceSettings'
 type Tab = 'player' | 'library' | 'panel';
 
 export default function App() {
-  const { cookie } = useStore();
+  const { cookie, authAlerts, reportAuthExpired, clearAuthExpired, dismissAuthAlert } = useStore();
   const [tab, setTab] = useState<Tab>('player');
   const [showCookie, setShowCookie] = useState(false);
   const [showYouTubeAuth, setShowYouTubeAuth] = useState(false);
@@ -23,23 +23,73 @@ export default function App() {
   const [ytAuthStatus, setYtAuthStatus] = useState<YouTubeAuthStatus | null>(null);
   const authorizedQQ = useMemo(() => extractQQMusicUin(cookie), [cookie]);
 
+  const activeAlerts = useMemo(
+    () => (Object.values(authAlerts).filter(Boolean) as AuthExpiryAlert[]),
+    [authAlerts],
+  );
+  const visibleBannerAlerts = useMemo(
+    () => activeAlerts.filter((alert) => !alert.dismissed),
+    [activeAlerts],
+  );
+  const hasAnyAuthExpired = activeAlerts.length > 0;
+  const qqExpiredAlert = authAlerts.qqmusic;
+  const ytExpiredAlert = authAlerts.youtube;
+
   useEffect(() => {
-    if (!showSettings) return;
+    let cancelled = false;
     fetch('/api/player/youtube/auth')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (data?.success) {
-          setYtAuthStatus({
-            configured: Boolean(data.configured),
-            source: data.source || 'none',
-            cookieCount: Number(data.cookieCount || 0),
-            hasSessionCookies: Boolean(data.hasSessionCookies),
-            updatedAt: data.updatedAt || null,
-          });
+        if (cancelled || !data?.success) return;
+        const nextStatus: YouTubeAuthStatus = {
+          configured: Boolean(data.configured),
+          source: data.source || 'none',
+          cookieCount: Number(data.cookieCount || 0),
+          hasSessionCookies: Boolean(data.hasSessionCookies),
+          updatedAt: data.updatedAt || null,
+          authExpired: Boolean(data.authExpired),
+          lastAuthError: data.lastAuthError || null,
+          lastAuthErrorAt: data.lastAuthErrorAt || null,
+        };
+        setYtAuthStatus(nextStatus);
+        if (nextStatus.authExpired) {
+          reportAuthExpired(
+            'youtube',
+            nextStatus.lastAuthError || 'YouTube Music Cookie 已失效，请重新导入登录态 Cookie',
+          );
+        } else {
+          clearAuthExpired('youtube');
         }
       })
       .catch(() => {});
-  }, [showSettings]);
+    return () => {
+      cancelled = true;
+    };
+  }, [showSettings, reportAuthExpired, clearAuthExpired]);
+
+  useEffect(() => {
+    if (!cookie) {
+      clearAuthExpired('qqmusic');
+      return;
+    }
+    let cancelled = false;
+    fetch('/api/qqmusic/auth/status', {
+      headers: { 'X-QQMusic-Cookie': cookie },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        if (data.authExpired) {
+          reportAuthExpired('qqmusic', data.message || 'QQ 音乐登录已过期，请重新扫码授权');
+        } else if (data.valid) {
+          clearAuthExpired('qqmusic');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [cookie, reportAuthExpired, clearAuthExpired]);
 
   // MD3 ripple effect helper
   const handleRipple = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -121,11 +171,18 @@ export default function App() {
         <button
           onClick={(e) => { setShowSettings(true); handleRipple(e); }}
           className="group flex flex-col items-center w-full relative px-2 py-1 mt-auto"
+          title={hasAnyAuthExpired ? '有平台 Cookie 已失效，请点击处理' : '设置'}
         >
           <div className="relative flex items-center justify-center w-14 h-8 rounded-full text-md-on-surface-variant group-hover:text-md-on-surface transition-colors duration-300">
-            <Settings className="w-[1.125rem] h-[1.125rem]" strokeWidth={2} />
+            <Settings className={`w-[1.125rem] h-[1.125rem] ${hasAnyAuthExpired ? 'text-amber-300' : ''}`} strokeWidth={2} />
+            {hasAnyAuthExpired && (
+              <span className="absolute top-0.5 right-3 flex h-2.5 w-2.5">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-400 ring-2 ring-md-surface" />
+              </span>
+            )}
           </div>
-          <span className="text-[11px] mt-1 font-medium tracking-wide text-md-on-surface-variant group-hover:text-md-on-surface">
+          <span className={`text-[11px] mt-1 font-medium tracking-wide ${hasAnyAuthExpired ? 'text-amber-300' : 'text-md-on-surface-variant group-hover:text-md-on-surface'}`}>
             设置
           </span>
         </button>
@@ -133,6 +190,56 @@ export default function App() {
 
       {/* ============ MAIN CONTENT ============ */}
       <main className="flex-1 flex flex-col min-h-0 relative bg-md-surface-container-lowest/90 lg:rounded-l-[2rem] lg:my-2 lg:mr-2 lg:overflow-hidden lg:border lg:border-white/5 lg:shadow-[0_24px_60px_-15px_rgba(0,0,0,0.8)] z-10 transition-colors duration-300">
+        <AnimatePresence>
+          {visibleBannerAlerts.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: -12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              className="shrink-0 z-40 border-b border-amber-500/35 bg-amber-500/15 backdrop-blur-md px-4 py-2.5 lg:px-6 space-y-2"
+              role="alert"
+            >
+              {visibleBannerAlerts.map((alert) => {
+                const isQQ = alert.platform === 'qqmusic';
+                return (
+                  <div
+                    key={alert.platform}
+                    className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-[13px] text-amber-100"
+                  >
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <ShieldAlert className="w-4 h-4 shrink-0 text-amber-300" />
+                      <span className="shrink-0 rounded-full bg-amber-400/20 border border-amber-400/35 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
+                        {isQQ ? 'QQ 音乐' : 'YouTube Music'}
+                      </span>
+                      <span className="truncate font-medium">{alert.message}</span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isQQ) setShowCookie(true);
+                          else setShowYouTubeAuth(true);
+                        }}
+                        className="rounded-full bg-amber-400 hover:bg-amber-300 text-zinc-950 font-semibold px-3 py-1 text-xs transition-colors cursor-pointer"
+                      >
+                        {isQQ ? '重新扫码授权' : '更新 Cookie'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => dismissAuthAlert(alert.platform)}
+                        className="p-1 rounded-full text-amber-200/80 hover:text-amber-100 hover:bg-amber-400/20 transition-colors cursor-pointer"
+                        title="暂时关闭提示"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         <Player activeTab={tab} setActiveTab={setTab} />
 
         <AnimatePresence mode="wait">
@@ -182,10 +289,16 @@ export default function App() {
                     transition={{ type: 'spring', stiffness: 380, damping: 30 }}
                   />
                 )}
-                <Icon className={`w-[1.25rem] h-[1.25rem] z-10 transition-colors ${isActive ? 'text-md-primary' : 'text-md-on-surface-variant'}`} strokeWidth={isActive ? 2.5 : 2} />
+                <Icon className={`w-[1.25rem] h-[1.25rem] z-10 transition-colors ${isActive ? 'text-md-primary' : isSettings && hasAnyAuthExpired ? 'text-amber-300' : 'text-md-on-surface-variant'}`} strokeWidth={isActive ? 2.5 : 2} />
+                {isSettings && hasAnyAuthExpired && (
+                  <span className="absolute top-0.5 right-3.5 z-20 flex h-2.5 w-2.5">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
+                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-400 ring-2 ring-md-surface" />
+                  </span>
+                )}
               </div>
               <span className={`text-[12px] mt-1 font-medium tracking-wide transition-colors z-10 ${
-                isActive ? 'text-md-on-surface' : 'text-md-on-surface-variant'
+                isActive ? 'text-md-on-surface' : isSettings && hasAnyAuthExpired ? 'text-amber-300' : 'text-md-on-surface-variant'
               }`}>
                 {label}
               </span>
@@ -221,13 +334,25 @@ export default function App() {
               
               <div className="overflow-y-auto p-6 space-y-4 max-h-[70vh]">
                 {/* Cookie */}
-                <div className="rounded-[20px] bg-md-surface border border-md-outline-variant/20 p-5 shadow-sm">
+                <div className={`rounded-[20px] bg-md-surface border p-5 shadow-sm ${qqExpiredAlert ? 'border-amber-500/45' : 'border-md-outline-variant/20'}`}>
                   <div className="flex items-center justify-between mb-4">
                     <span className="font-medium tracking-tight">QQ 音乐授权</span>
-                    <span className={`text-xs px-3 py-1 rounded-full font-medium ${cookie ? 'bg-md-primary-container text-md-on-primary-container' : 'bg-md-surface-container-highest text-md-on-surface-variant'}`}>
-                      {cookie ? '已绑定' : '未绑定'}
+                    <span className={`text-xs px-3 py-1 rounded-full font-medium ${
+                      qqExpiredAlert
+                        ? 'bg-amber-500/20 text-amber-300'
+                        : cookie
+                          ? 'bg-md-primary-container text-md-on-primary-container'
+                          : 'bg-md-surface-container-highest text-md-on-surface-variant'
+                    }`}>
+                      {qqExpiredAlert ? '登录已失效' : cookie ? '已绑定' : '未绑定'}
                     </span>
                   </div>
+                  {qqExpiredAlert && (
+                    <div className="mb-4 rounded-2xl border border-amber-500/35 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-200 flex items-start gap-2">
+                      <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+                      <span>{qqExpiredAlert.message}</span>
+                    </div>
+                  )}
                   {cookie && (
                     <div className="mb-4 rounded-2xl bg-md-surface-container-lowest border border-md-outline-variant/20 px-4 py-3">
                       <div className="text-[12px] text-md-on-surface-variant mb-1">当前授权 QQ 号</div>
@@ -236,31 +361,48 @@ export default function App() {
                       </div>
                     </div>
                   )}
-                  <button onClick={() => { setShowCookie(true); setShowSettings(false); }} className="w-full py-3 rounded-full bg-md-secondary-container hover:bg-md-secondary-container/80 text-md-on-secondary-container font-medium text-sm transition-colors flex items-center justify-center gap-2">
-                    {cookie ? '更换 Cookie' : '绑定 QQ 音乐 Cookie'}
+                  <button
+                    onClick={() => { setShowCookie(true); setShowSettings(false); }}
+                    className={`w-full py-3 rounded-full font-medium text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer ${
+                      qqExpiredAlert
+                        ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+                        : 'bg-md-secondary-container hover:bg-md-secondary-container/80 text-md-on-secondary-container'
+                    }`}
+                  >
+                    {qqExpiredAlert ? '立即重新扫码授权' : cookie ? '更换 Cookie' : '绑定 QQ 音乐 Cookie'}
                   </button>
                 </div>
 
                 {/* YouTube Music Auth */}
-                <div className="rounded-[20px] bg-md-surface border border-md-outline-variant/20 p-5 shadow-sm">
+                <div className={`rounded-[20px] bg-md-surface border p-5 shadow-sm ${(ytExpiredAlert || ytAuthStatus?.authExpired) ? 'border-amber-500/45' : 'border-md-outline-variant/20'}`}>
                   <div className="flex items-center justify-between mb-3">
                     <span className="font-medium tracking-tight">YouTube Music 授权</span>
                     <span
                       className={`text-xs px-3 py-1 rounded-full font-medium ${
-                        ytAuthStatus?.configured
-                          ? ytAuthStatus.hasSessionCookies
-                            ? 'bg-md-primary-container text-md-on-primary-container'
-                            : 'bg-amber-500/20 text-amber-300'
-                          : 'bg-md-surface-container-highest text-md-on-surface-variant'
+                        (ytExpiredAlert || ytAuthStatus?.authExpired)
+                          ? 'bg-amber-500/20 text-amber-300'
+                          : ytAuthStatus?.configured
+                            ? ytAuthStatus.hasSessionCookies
+                              ? 'bg-md-primary-container text-md-on-primary-container'
+                              : 'bg-amber-500/20 text-amber-300'
+                            : 'bg-md-surface-container-highest text-md-on-surface-variant'
                       }`}
                     >
-                      {ytAuthStatus?.configured
-                        ? ytAuthStatus.hasSessionCookies
-                          ? (ytAuthStatus.source === 'env' ? '环境变量已配置' : '已绑定')
-                          : '登录态已失效'
-                        : '未绑定 (匿名)'}
+                      {(ytExpiredAlert || ytAuthStatus?.authExpired)
+                        ? '登录已失效'
+                        : ytAuthStatus?.configured
+                          ? ytAuthStatus.hasSessionCookies
+                            ? (ytAuthStatus.source === 'env' ? '环境变量已配置' : '已绑定')
+                            : '登录态已失效'
+                          : '未绑定 (匿名)'}
                     </span>
                   </div>
+                  {(ytExpiredAlert || ytAuthStatus?.authExpired) && (
+                    <div className="mb-3 rounded-2xl border border-amber-500/35 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-200 flex items-start gap-2">
+                      <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+                      <span>{ytExpiredAlert?.message || ytAuthStatus?.lastAuthError || 'YouTube Cookie 已失效，请重新导入登录态 Cookie'}</span>
+                    </div>
+                  )}
                   <p className="text-xs text-md-on-surface-variant mb-4 leading-relaxed">
                     {ytAuthStatus?.configured
                       ? ytAuthStatus.hasSessionCookies
@@ -270,9 +412,17 @@ export default function App() {
                   </p>
                   <button
                     onClick={() => { setShowYouTubeAuth(true); setShowSettings(false); }}
-                    className="w-full py-3 rounded-full bg-md-secondary-container hover:bg-md-secondary-container/80 text-md-on-secondary-container font-medium text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                    className={`w-full py-3 rounded-full font-medium text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer ${
+                      (ytExpiredAlert || ytAuthStatus?.authExpired)
+                        ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+                        : 'bg-md-secondary-container hover:bg-md-secondary-container/80 text-md-on-secondary-container'
+                    }`}
                   >
-                    {ytAuthStatus?.configured ? '管理 / 测试 YouTube 授权' : '绑定 YouTube Cookie'}
+                    {(ytExpiredAlert || ytAuthStatus?.authExpired)
+                      ? '立即更新 YouTube Cookie'
+                      : ytAuthStatus?.configured
+                        ? '管理 / 测试 YouTube 授权'
+                        : '绑定 YouTube Cookie'}
                   </button>
                 </div>
 

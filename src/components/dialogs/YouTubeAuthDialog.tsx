@@ -9,6 +9,9 @@ export interface YouTubeAuthStatus {
   cookieCount: number;
   hasSessionCookies: boolean;
   updatedAt: string | null;
+  authExpired?: boolean;
+  lastAuthError?: string | null;
+  lastAuthErrorAt?: string | null;
 }
 
 interface YouTubeAuthDialogProps {
@@ -24,7 +27,7 @@ export default function YouTubeAuthDialog({
   authStatus,
   onUpdated,
 }: YouTubeAuthDialogProps) {
-  const { showToast } = useStore();
+  const { showToast, reportAuthExpired, clearAuthExpired } = useStore();
   const [input, setInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -63,7 +66,11 @@ export default function YouTubeAuthDialog({
         cookieCount: data.cookieCount,
         hasSessionCookies: data.hasSessionCookies,
         updatedAt: data.updatedAt,
+        authExpired: Boolean(data.authExpired),
+        lastAuthError: data.lastAuthError || null,
+        lastAuthErrorAt: data.lastAuthErrorAt || null,
       });
+      clearAuthExpired('youtube');
       setInput('');
       showToast('YouTube Cookie 已保存，建议点击下方测试连通性', 'success');
     } catch (err: any) {
@@ -81,6 +88,11 @@ export default function YouTubeAuthDialog({
       const data = await res.json();
       if (data.auth) {
         onUpdated(data.auth);
+      }
+      if (data.ok) {
+        clearAuthExpired('youtube');
+      } else if (data.reason === 'bot_check' || data.auth?.authExpired) {
+        reportAuthExpired('youtube', data.message || 'YouTube Cookie 已失效，请重新导入');
       }
       setTestResult({
         ok: Boolean(data.ok),
@@ -106,7 +118,11 @@ export default function YouTubeAuthDialog({
         cookieCount: data.cookieCount,
         hasSessionCookies: data.hasSessionCookies,
         updatedAt: data.updatedAt,
+        authExpired: false,
+        lastAuthError: null,
+        lastAuthErrorAt: null,
       });
+      clearAuthExpired('youtube');
       showToast('已清除 YouTube 授权 Cookie', 'info');
     } catch (err: any) {
       showToast(err?.message || '清除失败', 'error');
@@ -126,6 +142,13 @@ export default function YouTubeAuthDialog({
           关闭
         </button>
       </div>
+
+      {authStatus?.authExpired && !testResult && (
+        <div className="mb-4 rounded-2xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2.5 text-xs text-amber-200 flex items-start gap-2">
+          <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+          <span>{authStatus.lastAuthError || '当前 YouTube Cookie 已失效，请使用无痕窗口重新导出并粘贴。'}</span>
+        </div>
+      )}
 
       <div className="rounded-2xl bg-md-surface border border-md-outline-variant/20 p-3.5 mb-5 text-xs text-md-on-surface-variant space-y-1.5 leading-relaxed">
         <p className="font-medium text-md-on-surface">获取步骤（建议使用无痕窗口 + 备用 Google 小号）：</p>
@@ -168,11 +191,13 @@ export default function YouTubeAuthDialog({
       )}
 
       <div className="mt-5 pt-4 border-t border-md-outline-variant/20 flex flex-wrap items-center justify-between gap-2">
-        <span className={`text-xs ${authStatus?.configured && !authStatus.hasSessionCookies ? 'text-amber-300 font-medium' : 'text-md-on-surface-variant'}`}>
+        <span className={`text-xs ${authStatus?.configured && (!authStatus.hasSessionCookies || authStatus.authExpired) ? 'text-amber-300 font-medium' : 'text-md-on-surface-variant'}`}>
           {authStatus?.configured
-            ? authStatus.hasSessionCookies
-              ? `已授权 · ${authStatus.cookieCount} 条 Cookie${authStatus.source === 'env' ? ' (环境变量)' : ''}`
-              : `登录态已失效（缺少核心会话字段，共 ${authStatus.cookieCount} 条）`
+            ? !authStatus.hasSessionCookies
+              ? `登录态已失效（缺少核心会话字段，共 ${authStatus.cookieCount} 条）`
+              : authStatus.authExpired
+                ? `Cookie 已失效或触发风控（共 ${authStatus.cookieCount} 条，请重新导入）`
+                : `已授权 · ${authStatus.cookieCount} 条 Cookie${authStatus.source === 'env' ? ' (环境变量)' : ''}`
             : '当前未绑定 Cookie（匿名模式）'}
         </span>
 
