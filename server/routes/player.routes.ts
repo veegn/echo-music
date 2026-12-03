@@ -5,6 +5,7 @@ import * as audioSourceRegistry from "../services/audio-source-registry.service.
 import type { AudioSourceStreamResolution } from "../services/audio-source.shared.js";
 import * as playbackService from "../services/playback.service.js";
 import * as youtubeMusicService from "../services/youtube-music.service.js";
+import { createDashMp4HeaderPatchTransform } from "../services/audio-container.js";
 import { logInfo } from "../logger.js";
 
 const TAG = "PlayerRoutes";
@@ -601,19 +602,32 @@ export default function createPlayerRouter(): Router {
         }
 
         const upstreamStream = upstreamRes.data as Readable;
-        upstreamStream.on("error", () => {
+        const isMp4Audio = /mp4|m4a/i.test(String(contentType || stream.mimeType || ""));
+        const startsAtZero = !contentRange || /^bytes\s+0-/i.test(String(contentRange));
+        const outputStream: Readable = isMp4Audio && startsAtZero
+            ? upstreamStream.pipe(createDashMp4HeaderPatchTransform())
+            : upstreamStream;
+
+        const handleStreamError = () => {
             if (!res.headersSent) {
                 res.status(502).end();
             } else {
                 res.end();
             }
-        });
+        };
+        upstreamStream.on("error", handleStreamError);
+        if (outputStream !== upstreamStream) {
+            outputStream.on("error", handleStreamError);
+        }
         res.on("close", () => {
             if (!upstreamStream.destroyed) {
                 upstreamStream.destroy();
             }
+            if (outputStream !== upstreamStream && !outputStream.destroyed) {
+                outputStream.destroy();
+            }
         });
-        upstreamStream.pipe(res);
+        outputStream.pipe(res);
     }));
 
     router.post("/skip", (req: Request, res: Response) => {

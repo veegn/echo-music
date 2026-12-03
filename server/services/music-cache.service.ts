@@ -11,6 +11,7 @@ import { logError, logInfo, logWarn } from "../logger.js";
 import * as qqMusicService from "./qqmusic.service.js";
 import { withNetworkRetry } from "./qqmusic-upstream.js";
 import * as objectStorage from "./object-storage.service.js";
+import { probeAudioDurationSec, remuxDashM4aFile } from "./audio-container.js";
 
 const TAG = "MusicCacheService";
 const storagePaths = resolveStoragePaths();
@@ -980,6 +981,7 @@ async function performCacheSong(
     let audioLocalPath = "";
     let audioSize = 0;
     let coverLocalPath = "";
+    let probedDuration = 0;
 
     if (objectStorage.isObjectStorageEnabled()) {
         const cfg = objectStorage.getObjectStorageConfig();
@@ -995,6 +997,10 @@ async function performCacheSong(
             const tmpAudio = createTempFilePath(`audio-${song.songmid}`, `.${audioExt}`);
             try {
                 await downloadFile(audioUrl, tmpAudio, options.headers);
+                await remuxDashM4aFile(tmpAudio);
+                if (!Number((song as any).interval || existing?.duration || 0)) {
+                    probedDuration = await probeAudioDurationSec(tmpAudio);
+                }
                 audioSize = await objectStorage.putFile(audioKey, tmpAudio, objectStorage.getMimeType(`.${audioExt}`));
                 recordStorageObject(audioKey, "audio", audioSize);
                 logInfo(TAG, "Cached audio file to S3", { songmid: song.songmid, audioKey, audioSize });
@@ -1051,7 +1057,12 @@ async function performCacheSong(
                 throw new Error("缓存已达到设置的上限，无法下载音频");
             }
             try {
-                audioSize = await downloadFile(audioUrl, audioPath, options.headers);
+                await downloadFile(audioUrl, audioPath, options.headers);
+                const remuxed = await remuxDashM4aFile(audioPath);
+                audioSize = remuxed.size;
+                if (!Number((song as any).interval || existing?.duration || 0)) {
+                    probedDuration = await probeAudioDurationSec(audioPath);
+                }
             } catch (error) {
                 if (isNoSpaceError(error)) {
                     pauseCacheWrites(error);
@@ -1060,7 +1071,11 @@ async function performCacheSong(
             }
             logInfo(TAG, "Cached audio file", { songmid: song.songmid, audioPath, audioSize });
         } else {
-            audioSize = fs.statSync(audioPath).size;
+            const remuxed = await remuxDashM4aFile(audioPath);
+            audioSize = remuxed.size;
+            if (!Number((song as any).interval || existing?.duration || 0)) {
+                probedDuration = await probeAudioDurationSec(audioPath);
+            }
         }
         audioLocalPath = audioPath;
 
@@ -1101,7 +1116,7 @@ async function performCacheSong(
         audioSourceUrl: audioUrl,
         audioLocalPath,
         audioSize,
-        duration: Number((song as any).interval || existing?.duration || 0),
+        duration: Number((song as any).interval || existing?.duration || probedDuration || 0),
         coverSourceUrl,
         coverLocalPath,
         requestedBy: normalized.requestedBy,
@@ -2193,6 +2208,48 @@ export function getCachedCoverFile(songmid: string): string | null {
     }
 
     return fileExists(record.coverLocalPath) ? record.coverLocalPath : null;
+}
+
+export async function repairCachedDashAudioFiles(): Promise<{ checked: number; repaired: number }> {
+    let checked = 0;
+    let repaired = 0;
+    try {
+        const rows = db.prepare(
+            "SELECT songmid, audio_local_path, audio_size, duration FROM cached_tracks WHERE audio_local_path LIKE '%.m4a' OR audio_local_path LIKE '%.mp4'",
+        ).all() as Array<{ songmid: string; audio_local_path: string; audio_size: number; duration: number }>;
+
+        for (const row of rows) {
+            if (!row.audio_local_path || objectStorage.isS3Uri(row.audio_local_path) || !fileExists(row.audio_local_path)) {
+                continue;
+            }
+            checked += 1;
+            try {
+                const res = await remuxDashM4aFile(row.audio_local_path);
+                if (res.remuxed) {
+                    repaired += 1;
+                    const duration = row.duration > 0 ? row.duration : await probeAudioDurationSec(row.audio_local_path);
+                    db.prepare("UPDATE cached_tracks SET audio_size = ?, duration = ? WHERE songmid = ?").run(
+                        res.size,
+                        duration,
+                        row.songmid,
+                    );
+                }
+            } catch (err) {
+                logWarn(TAG, "Failed to repair cached DASH audio file", {
+                    songmid: row.songmid,
+                    audioPath: row.audio_local_path,
+                    message: (err as Error)?.message,
+                });
+            }
+        }
+
+        if (repaired > 0) {
+            logInfo(TAG, "Repaired cached DASH M4A audio files", { checked, repaired });
+        }
+    } catch (err) {
+        logWarn(TAG, "Skipped DASH audio cache repair", { message: (err as Error)?.message });
+    }
+    return { checked, repaired };
 }
 
 export function clearInMemoryJobsForTest(): void {

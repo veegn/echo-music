@@ -83,7 +83,11 @@ export function useAudioPlayer() {
     const audio = audioRef.current;
     audio.playbackRate = 1;
     setAudioLoading(true);
-    audio.src = playUrl;
+    const resolvedSrc =
+      playUrl.startsWith('/api/offline-library/audio/') && !playUrl.includes('?')
+        ? `${playUrl}?v=2`
+        : playUrl;
+    audio.src = resolvedSrc;
     audio.load();
 
     if (!autoPlayRef.current) {

@@ -217,7 +217,7 @@ export default function createOfflineLibraryRouter(): Router {
     router.get("/audio/:songmid", asyncHandler(async (req, res) => {
         const resource = musicCacheService.getCachedAudioResource(String(req.params.songmid));
         if (!resource) return res.status(404).json({ error: "Cached audio not found" });
-        await serveStoredResource(req, res, resource, true, "public, max-age=31536000, immutable");
+        await serveStoredResource(req, res, resource, true, "public, max-age=300, must-revalidate");
     }));
 
     router.get("/cover/:songmid", asyncHandler(async (req, res) => {

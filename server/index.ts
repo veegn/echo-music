@@ -73,6 +73,7 @@ async function startServer(): Promise<void> {
             url: `http://localhost:${port}`,
         });
         void musicCacheService.hydrateIndexFromS3IfEmpty();
+        void musicCacheService.repairCachedDashAudioFiles();
     };
     if (host) {
         httpServer.listen(port, host, onListen);
