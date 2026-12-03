@@ -150,17 +150,30 @@ function postMusicu(
     cookie?: string | null,
     comm: Record<string, unknown> = {},
 ) {
+    const cookieStr = cookie || "";
+    const uin = cookieStr ? extractUin(cookieStr) : "";
+    const gtk = cookieStr ? calcGtk(cookieStr) : COMMON_PARAMS.g_tk;
     const headers: Record<string, string> = {
         referer: "https://y.qq.com/portal/player.html",
         host: "u.y.qq.com",
         "Content-Type": "application/json",
     };
-    if (cookie) {
-        headers.Cookie = cookie;
+    if (cookieStr) {
+        headers.Cookie = cookieStr;
     }
     return sendRequest(U_MUSICU_URL, "POST", {
-        params: { ...COMMON_PARAMS },
-        data: JSON.stringify(createMusicuPayload(requests, comm)),
+        params: {
+            ...COMMON_PARAMS,
+            g_tk: gtk,
+            ...(uin ? { loginUin: uin } : {}),
+        },
+        data: JSON.stringify(
+            createMusicuPayload(requests, {
+                g_tk: gtk,
+                ...(uin ? { uin, loginUin: uin } : {}),
+                ...comm,
+            }),
+        ),
         headers,
     });
 }
@@ -392,8 +405,11 @@ export async function fetchUserSonglist(userId: string, cookie?: string | null) 
             return { data: undefined, error: "Invalid user playlist response", cookieSummary: summarizeCookie(cookieStr) };
         }
         if ((typeof payload.code === "number" && payload.code !== 0) || payload?.data?.error) {
-            const msg = payload.message || payload.msg || payload.errmsg || payload.error || payload?.data?.error || "Failed to get user playlists";
-            return { data: undefined, error: String(msg) };
+            const authExpired = payload.code === 1000 || payload.subcode === 1000 || payload.code === 2000;
+            const msg = authExpired
+                ? "QQ 音乐登录已过期，请重新扫码授权"
+                : payload.message || payload.msg || payload.errmsg || payload.error || payload?.data?.error || "Failed to get user playlists";
+            return { data: undefined, code: payload.code, authExpired, error: String(msg) };
         }
 
         const playlists = extractPlaylistsFromProfilePayload(payload);
@@ -436,6 +452,66 @@ export async function fetchSonglistDetail(id: string, cookie?: string | null) {
         cookie,
     );
     return { data: res.data };
+}
+
+export interface NormalizedRadioStation {
+    id: string;
+    title: string;
+    groupTitle?: string;
+    picUrl?: string;
+}
+
+export function extractRadioStationsFromPayload(payload: any): NormalizedRadioStation[] {
+    const rawList =
+        payload?.radiolist?.data?.radio_list ??
+        payload?.data?.radiolist?.data?.radio_list ??
+        payload?.radio_list ??
+        payload?.stations ??
+        [];
+
+    if (!Array.isArray(rawList)) {
+        return [];
+    }
+
+    const seen = new Set<string>();
+    const stations: NormalizedRadioStation[] = [];
+
+    const appendStation = (item: any, groupTitle?: string) => {
+        if (!item || typeof item !== "object") return;
+        const rawId = item.id ?? item.radioId ?? item.radio_id;
+        const id = rawId !== undefined && rawId !== null ? String(rawId).trim() : "";
+        const title = String(item.title || item.name || item.radioName || "").trim();
+        if (!id || !title || seen.has(id)) return;
+        seen.add(id);
+        stations.push({
+            id,
+            title,
+            ...(groupTitle ? { groupTitle } : {}),
+            ...(item.pic_url || item.picUrl ? { picUrl: String(item.pic_url || item.picUrl) } : {}),
+        });
+    };
+
+    for (const entry of rawList) {
+        if (!entry || typeof entry !== "object") continue;
+        const nested = Array.isArray(entry.list)
+            ? entry.list
+            : Array.isArray(entry.radioList)
+                ? entry.radioList
+                : Array.isArray(entry.radio_list)
+                    ? entry.radio_list
+                    : null;
+
+        if (nested) {
+            const groupTitle = String(entry.title || entry.name || "").trim() || undefined;
+            for (const station of nested) {
+                appendStation(station, groupTitle);
+            }
+        } else {
+            appendStation(entry);
+        }
+    }
+
+    return stations;
 }
 
 export async function fetchRadioTracks(radioId: string, cookie?: string | null) {

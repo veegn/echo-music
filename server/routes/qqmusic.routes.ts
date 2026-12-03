@@ -1,6 +1,7 @@
 import { Router, RequestHandler, Request, Response, NextFunction } from "express";
 import * as qqMusicService from "../services/qqmusic.service.js";
 import * as musicCacheService from "../services/music-cache.service.js";
+import { extractRadioStationsFromPayload } from "../services/qqmusic-upstream.js";
 import { logWarn } from "../logger.js";
 
 const TAG = "QQMusicRoutes";
@@ -34,7 +35,7 @@ function extractRadioTracks(payload: any) {
 }
 
 function extractRadioStations(payload: any) {
-    return payload?.data?.radiolist?.data?.radio_list ?? payload?.radio_list ?? payload?.stations ?? [];
+    return extractRadioStationsFromPayload(payload);
 }
 
 /** Extract QQ Music cookie from X-QQMusic-Cookie header. */
@@ -79,6 +80,15 @@ export default function createQQMusicRouter(): Router {
         }
         if (!id) return badRequest(res, "User ID or valid cookie is required");
         const result = await qqMusicService.getUserSonglist(id as string, cookie);
+        if (result?.error) {
+            const authExpired = Boolean(result.authExpired);
+            return res.status(authExpired ? 401 : 502).json({
+                error: result.error,
+                code: authExpired ? "QQMUSIC_COOKIE_EXPIRED" : "QQMUSIC_UPSTREAM_ERROR",
+                authExpired,
+                list: [],
+            });
+        }
         res.json({ ...result, list: extractPlaylistList(result) });
     }));
 
@@ -96,15 +106,44 @@ export default function createQQMusicRouter(): Router {
     }));
 
     router.get("/radio/songs", asyncHandler(async (req, res) => {
-        const { id = "99" } = req.query;
+        const radioId = String(req.query.id || "99").trim() || "99";
         const cookie = getCookie(req);
-        if (!cookie) return badRequest(res, "QQMusic cookie is required for radio songs");
+        if (radioId === "99" && !cookie) {
+            return res.status(400).json({
+                error: "私人电台需要绑定 QQ 音乐账号，请先在设置中扫码授权，或切换到公共电台",
+                code: "QQMUSIC_COOKIE_REQUIRED",
+                authRequired: true,
+                tracks: [],
+                stations: [],
+                data: { tracks: [], stations: [] },
+            });
+        }
 
-        const result = await qqMusicService.getRadioSongs(cookie as string, String(id));
-        const tracks = Array.isArray(result) ? result : extractRadioTracks(result);
-        const stations = Array.isArray(result?.stations) ? result.stations : extractRadioStations(result);
+        try {
+            const result = await qqMusicService.getRadioSongs(cookie, radioId);
+            const tracks = Array.isArray(result) ? result : extractRadioTracks(result);
+            const stations = Array.isArray(result?.stations) ? result.stations : extractRadioStations(result);
 
-        res.json({ tracks, stations, data: Array.isArray(result) ? { tracks, stations } : result });
+            res.json({
+                tracks,
+                stations,
+                radioId: result?.radioId ?? radioId,
+                data: { tracks, stations },
+            });
+        } catch (err) {
+            if (err instanceof qqMusicService.QQMusicApiError) {
+                return res.status(err.statusCode).json({
+                    error: err.message,
+                    code: err.code,
+                    authExpired: err.authExpired,
+                    upstreamCode: err.upstreamCode,
+                    tracks: [],
+                    stations: err.stations ?? [],
+                    data: { tracks: [], stations: err.stations ?? [] },
+                });
+            }
+            throw err;
+        }
     }));
 
     router.get("/hot", asyncHandler(async (_req, res) => {

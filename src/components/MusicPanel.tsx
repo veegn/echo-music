@@ -32,6 +32,7 @@ const panelModes = [
 export default function MusicPanel({ isHost }: { isHost: boolean }) {
   const { cookie, showToast, requestPlay } = useStore();
   const fetchHostPlaylistsInFlight = useRef(false);
+  const radioRequestSeqRef = useRef(0);
 
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Track[]>([]);
@@ -43,6 +44,7 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
   const [radioLoading, setRadioLoading] = useState(false);
 
   const [playlists, setPlaylists] = useState<PlaylistEntry[]>([]);
+  const [playlistsError, setPlaylistsError] = useState<string | null>(null);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [selectedPlaylistName, setSelectedPlaylistName] = useState<string>('');
   const [playlistSongs, setPlaylistSongs] = useState<Track[]>([]);
@@ -50,16 +52,21 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
 
   const [radioSongs, setRadioSongs] = useState<Track[]>([]);
   const [radioStations, setRadioStations] = useState<RadioStation[]>([]);
-  const [selectedRadioId, setSelectedRadioId] = useState<string>('99');
+  const [radioError, setRadioError] = useState<string | null>(null);
+  const [radioAuthExpired, setRadioAuthExpired] = useState(false);
+  const [selectedRadioId, setSelectedRadioId] = useState<string>(cookie ? '99' : '101');
 
   useEffect(() => {
     setPlaylists([]);
+    setPlaylistsError(null);
     setPlaylistSongs([]);
     setSelectedPlaylistId(null);
     setSelectedPlaylistName('');
     setRadioSongs([]);
     setRadioStations([]);
-    setSelectedRadioId('99');
+    setRadioError(null);
+    setRadioAuthExpired(false);
+    setSelectedRadioId(cookie ? '99' : '101');
   }, [cookie]);
 
   useEffect(() => {
@@ -69,7 +76,7 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
 
   useEffect(() => {
     if (activeMode !== 'online-radio') return;
-    void loadRadioSongs();
+    void loadRadioSongs(cookie ? '99' : '101');
   }, [activeMode, cookie]);
 
   useEffect(() => {
@@ -97,14 +104,23 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
     if (!cookie || fetchHostPlaylistsInFlight.current) return;
     fetchHostPlaylistsInFlight.current = true;
     setPlaylistsLoading(true);
+    setPlaylistsError(null);
     try {
       const res = await fetch('/api/qqmusic/user/songlist', {
         headers: { 'X-QQMusic-Cookie': cookie },
       });
       const data = await res.json();
+      if (!res.ok || data?.error) {
+        const msg = data?.error || '加载歌单失败';
+        setPlaylists([]);
+        setPlaylistsError(msg);
+        showToast(msg, 'error');
+        return;
+      }
       const entries = extractPlaylistEntries(data).map(normalizePlaylistEntry);
       setPlaylists(entries);
     } catch {
+      setPlaylistsError('加载歌单失败，请稍后重试');
       showToast('加载歌单失败', 'error');
     } finally {
       fetchHostPlaylistsInFlight.current = false;
@@ -140,6 +156,11 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
         headers: cookie ? { 'X-QQMusic-Cookie': cookie } : {},
       });
       const data = await res.json();
+      if (!res.ok || data?.error) {
+        setPlaylistSongs([]);
+        showToast(data?.error || '加载歌单失败', 'error');
+        return;
+      }
       setPlaylistSongs(extractPlaylistSongs(data).map(normalizeTrack));
     } catch {
       showToast('加载歌单失败', 'error');
@@ -149,24 +170,45 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
   };
 
   const loadRadioSongs = async (radioId = selectedRadioId) => {
-    if (!cookie) return;
+    const reqSeq = ++radioRequestSeqRef.current;
     setRadioLoading(true);
+    setRadioError(null);
+    setRadioAuthExpired(false);
     try {
-      const res = await fetch(`/api/qqmusic/radio/songs?id=${radioId}`, {
+      const res = await fetch(`/api/qqmusic/radio/songs?id=${encodeURIComponent(radioId)}`, {
         headers: cookie ? { 'X-QQMusic-Cookie': cookie } : {},
       });
       const data = await res.json();
-      const raw = data.data || data;
+      if (reqSeq !== radioRequestSeqRef.current) return;
+      const raw = data?.data || data;
+      const stations = extractRadioStations(raw)
+        .filter((s) => s.id)
+        .map((s) => ({ ...s, id: String(s.id), title: String(s.title || '') }) as RadioStation);
+      if (stations.length > 0) {
+        setRadioStations(stations);
+      }
+
+      if (!res.ok) {
+        const errMessage = typeof data?.error === 'string' && data.error.trim()
+          ? data.error
+          : '加载电台失败';
+        setRadioSongs([]);
+        setRadioError(errMessage);
+        setRadioAuthExpired(Boolean(data?.authExpired || data?.authRequired || res.status === 401));
+        showToast(errMessage, 'error');
+        return;
+      }
+
       setRadioSongs(extractRadioTracks(raw).map(normalizeTrack));
-      setRadioStations(
-        extractRadioStations(raw)
-          .filter((s) => s.id)
-          .map((s) => ({ ...s, id: String(s.id), title: String(s.title || '') }) as RadioStation)
-      );
     } catch {
+      if (reqSeq !== radioRequestSeqRef.current) return;
+      setRadioSongs([]);
+      setRadioError('加载电台失败，请检查网络连接');
       showToast('加载电台失败', 'error');
     } finally {
-      setRadioLoading(false);
+      if (reqSeq === radioRequestSeqRef.current) {
+        setRadioLoading(false);
+      }
     }
   };
 
@@ -218,6 +260,8 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
     subtitle,
     tracks,
     loading,
+    errorMessage,
+    emptyAction,
     onRefresh,
     onBack,
   }: {
@@ -225,6 +269,8 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
     subtitle: string;
     tracks: Track[];
     loading: boolean;
+    errorMessage?: string | null;
+    emptyAction?: React.ReactNode;
     onRefresh?: () => void;
     onBack?: () => void;
   }) => (
@@ -271,7 +317,12 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
         ) : tracks.length > 0 ? (
           <TrackList tracks={tracks} onAddSong={requestPlay} />
         ) : (
-          <p className="text-[13px] text-md-on-surface-variant text-center py-12">暂无可播放歌曲</p>
+          <div className="flex flex-col items-center justify-center gap-3 py-12 text-center px-4">
+            <p className={`text-[13px] ${errorMessage ? 'text-md-error' : 'text-md-on-surface-variant'}`}>
+              {errorMessage || '暂无可播放歌曲'}
+            </p>
+            {emptyAction}
+          </div>
         )}
       </div>
     </section>
@@ -286,7 +337,7 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
   });
 
   const renderOnlineRadio = () => {
-    if (!isHost) return <AuthRequired title="在线电台需要授权" />;
+    const fallbackPublicStation = radioStations.find((s) => String(s.id) !== '99') || { id: '101', title: '随心听' };
     return (
       <div className="h-full min-h-0 flex flex-col gap-4">
         {radioStations.length > 0 && (
@@ -294,7 +345,7 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
             {radioStations.map((s) => (
               <button
                 key={s.id}
-                onClick={() => { const id = String(s.id); setSelectedRadioId(id); loadRadioSongs(id); }}
+                onClick={() => { const id = String(s.id); setSelectedRadioId(id); void loadRadioSongs(id); }}
                 className={`shrink-0 px-4 py-2 rounded-full text-[13px] font-medium transition-colors border ${
                   String(s.id) === selectedRadioId
                     ? 'bg-md-primary-container text-md-on-primary-container border-transparent shadow-sm'
@@ -307,10 +358,27 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
           </div>
         )}
         {renderTrackPanel({
-          title: radioStations.find((s) => String(s.id) === selectedRadioId)?.title || '在线电台',
-          subtitle: radioSongs.length > 0 ? `${radioSongs.length} 首在线电台歌曲` : 'QQ 音乐电台歌曲',
+          title: radioStations.find((s) => String(s.id) === selectedRadioId)?.title || (selectedRadioId === '99' ? '猜你喜欢' : '在线电台'),
+          subtitle: radioSongs.length > 0
+            ? `${radioSongs.length} 首在线电台歌曲`
+            : radioError
+              ? (radioAuthExpired ? '需在设置中重新扫码授权 QQ 音乐，或切换公共电台' : '电台加载异常')
+              : 'QQ 音乐电台歌曲',
           tracks: radioSongs,
           loading: radioLoading,
+          errorMessage: radioError,
+          emptyAction: radioAuthExpired && selectedRadioId === '99' ? (
+            <button
+              onClick={() => {
+                const nextId = String(fallbackPublicStation.id);
+                setSelectedRadioId(nextId);
+                void loadRadioSongs(nextId);
+              }}
+              className="px-4 py-2 rounded-full bg-md-primary-container text-md-on-primary-container text-[13px] font-medium hover:bg-md-primary-container/80 transition-colors"
+            >
+              切换到公共电台「{fallbackPublicStation.title}」
+            </button>
+          ) : undefined,
           onRefresh: () => loadRadioSongs(selectedRadioId),
         })}
       </div>
@@ -381,7 +449,9 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
               ))}
             </div>
           ) : (
-            <p className="text-[13px] text-md-on-surface-variant text-center py-12">暂无歌单</p>
+            <p className={`text-[13px] text-center py-12 ${playlistsError ? 'text-md-error' : 'text-md-on-surface-variant'}`}>
+              {playlistsError || '暂无歌单'}
+            </p>
           )}
         </div>
       </section>

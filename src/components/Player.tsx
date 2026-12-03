@@ -671,38 +671,47 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
     return false;
   }, [advanceNext, nextOfflineTrack, pickRandom, playSong]);
 
-  const playRadioTrack = useCallback(async () => {
-    if (!cookie) return false;
+  const playRadioTrack = useCallback(async (): Promise<{ played: boolean; authExpired: boolean }> => {
+    if (!cookie) return { played: false, authExpired: false };
     try {
       const res = await fetch('/api/qqmusic/radio/songs?id=99', {
         headers: { 'X-QQMusic-Cookie': cookie },
       });
-      if (!res.ok) return false;
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        return { played: false, authExpired: Boolean(errData?.authExpired || res.status === 401) };
+      }
       const data = await res.json();
       const raw = data.data || data;
       const tracks = extractRadioTracks(raw).map(normalizeTrack).filter((track) => track.songmid);
-      if (tracks.length === 0) return false;
+      if (tracks.length === 0) return { played: false, authExpired: false };
       const track = tracks[Math.floor(Math.random() * tracks.length)];
       playSong({ ...track, singer: formatSinger(track.singer) });
-      return true;
+      return { played: true, authExpired: false };
     } catch (error) {
       console.warn('Failed to load radio track', error);
-      return false;
+      return { played: false, authExpired: false };
     }
   }, [cookie, playSong]);
 
   const continuePlayback = useCallback(async () => {
     if (cookie) {
-      const playedRadio = await playRadioTrack();
-      if (playedRadio) return true;
+      const radioResult = await playRadioTrack();
+      if (radioResult.played) return true;
 
       const playedOffline = await playRandomOfflineTrack();
       if (playedOffline) {
-        showToast('电台加载失败，已随机播放本地曲库', 'info');
+        showToast(
+          radioResult.authExpired ? 'QQ 音乐登录已过期，已随机播放本地曲库' : '电台加载失败，已随机播放本地曲库',
+          'info',
+        );
         return true;
       }
 
-      showToast('电台加载失败，本地曲库暂无可播放音乐', 'error');
+      showToast(
+        radioResult.authExpired ? 'QQ 音乐登录已过期，本地曲库暂无可播放音乐' : '电台加载失败，本地曲库暂无可播放音乐',
+        'error',
+      );
       return false;
     }
 

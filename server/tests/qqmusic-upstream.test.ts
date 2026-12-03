@@ -8,9 +8,14 @@ import {
     buildPlayUrlMap,
     createMusicuPayload,
     extractPlaylistsFromProfilePayload,
+    extractRadioStationsFromPayload,
     withNetworkRetry,
 } from "../services/qqmusic-upstream.js";
-import { extractPlayableUrl } from "../services/qqmusic-api-client.js";
+import {
+    extractPlayableUrl,
+    isQQMusicAuthErrorCode,
+    QQMusicApiError,
+} from "../services/qqmusic-api-client.js";
 
 describe("qqmusic-upstream helpers", () => {
     it("creates musicu payload with default comm fields", () => {
@@ -101,5 +106,61 @@ describe("qqmusic-upstream helpers", () => {
             /Invalid parameter/,
         );
         assert.equal(nonRetryAttempts, 1);
+    });
+
+    it("flattens and deduplicates grouped QQ Music radiolist payloads", () => {
+        const stations = extractRadioStationsFromPayload({
+            radiolist: {
+                code: 0,
+                data: {
+                    radio_list: [
+                        {
+                            id: 48,
+                            title: "热门",
+                            list: [
+                                { id: 99, title: "猜你喜欢", pic_url: "https://example.com/99.png" },
+                                { id: 101, title: "随心听" },
+                            ],
+                        },
+                        {
+                            id: 44,
+                            title: "最近",
+                            list: [],
+                        },
+                        {
+                            id: 47,
+                            title: "心情",
+                            list: [
+                                { id: 101, title: "随心听" },
+                                { id: 199, title: "轻松" },
+                            ],
+                        },
+                    ],
+                },
+            },
+        });
+
+        assert.deepEqual(stations, [
+            { id: "99", title: "猜你喜欢", groupTitle: "热门", picUrl: "https://example.com/99.png" },
+            { id: "101", title: "随心听", groupTitle: "热门" },
+            { id: "199", title: "轻松", groupTitle: "心情" },
+        ]);
+    });
+
+    it("recognizes QQ Music auth error codes and preserves radio stations on QQMusicApiError", () => {
+        assert.equal(isQQMusicAuthErrorCode(1000), true);
+        assert.equal(isQQMusicAuthErrorCode("2000"), true);
+        assert.equal(isQQMusicAuthErrorCode(0), false);
+        assert.equal(isQQMusicAuthErrorCode(undefined), false);
+
+        const err = new QQMusicApiError("QQ 音乐登录已过期", 401, "QQMUSIC_COOKIE_EXPIRED", {
+            authExpired: true,
+            upstreamCode: 1000,
+            stations: [{ id: "101", title: "随心听" }],
+        });
+        assert.equal(err.statusCode, 401);
+        assert.equal(err.authExpired, true);
+        assert.equal(err.upstreamCode, 1000);
+        assert.equal(err.stations?.length, 1);
     });
 });
