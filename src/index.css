@@ -83,6 +83,15 @@ body {
   .pt-safe {
     padding-top: env(safe-area-inset-top);
   }
+
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 
@@ -140,6 +149,30 @@ body {
   to {
     transform: scale(4);
     opacity: 0;
+  }
+}
+
+/* ===== Short-height landscape responsiveness (e.g. mobile landscape & compact split windows) ===== */
+@media (max-height: 520px) {
+  .short-vh-stage {
+    padding-top: 0.5rem !important;
+    padding-bottom: 0.5rem !important;
+    gap: 0.5rem !important;
+  }
+
+  .short-vh-cover {
+    width: 4.5rem !important;
+    height: 4.5rem !important;
+  }
+
+  .short-vh-player-col {
+    gap: 0.5rem !important;
+    padding-bottom: 0.5rem !important;
+  }
+
+  .short-vh-lyrics-pad {
+    padding-top: 2rem !important;
+    padding-bottom: 2rem !important;
   }
 }
 

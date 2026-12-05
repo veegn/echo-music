@@ -1100,13 +1100,13 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
 
       {/* Full screen Player content container (single-screen fit without page scrolling) */}
       <div 
-        className={`flex-1 min-h-0 w-full overflow-hidden flex flex-col items-center px-4 py-3 sm:px-6 sm:py-5 lg:px-10 lg:py-6 relative z-10 transition-all duration-300 ${
+        className={`short-vh-stage flex-1 min-h-0 w-full overflow-hidden flex flex-col items-center px-3.5 py-2.5 sm:px-6 sm:py-4 md:px-6 md:py-5 lg:px-10 lg:py-6 relative z-10 transition-all duration-300 ${
           activeTab === 'player' 
             ? 'opacity-100 pointer-events-auto scale-100' 
             : 'opacity-0 pointer-events-none scale-[0.99] invisible absolute inset-0'
         }`}
       >
-        <div className="w-full max-w-6xl flex-1 min-h-0 flex flex-col gap-3 sm:gap-5 relative z-10">
+        <div className="short-vh-stage w-full max-w-6xl flex-1 min-h-0 flex flex-col gap-2.5 sm:gap-4 lg:gap-5 relative z-10">
           {/* Audio element for playback */}
           <audio
             ref={audioRef}
@@ -1137,23 +1137,23 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
 
           {/* Listen-Together Room Bar */}
           <div className="w-full shrink-0 flex flex-col gap-2 px-0.5 relative z-30">
-            <div className="w-full flex flex-wrap items-center justify-between gap-2">
+            <div className="w-full flex items-center justify-between gap-2">
               {roomId ? (
-                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                  <span className="inline-flex items-center gap-1.5 sm:gap-2 rounded-full border border-md-primary/30 bg-md-primary/10 px-3 py-1 text-xs font-medium text-md-primary">
-                    <Users className="w-3.5 h-3.5" />
+                <div className="w-full flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar md:flex-wrap md:overflow-visible pb-0.5 md:pb-0">
+                  <span className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 sm:gap-2 rounded-full border border-white/[0.12] bg-white/[0.04] px-2.5 sm:px-3 py-1 text-xs font-medium text-md-on-surface">
+                    <Users className="w-3.5 h-3.5 shrink-0" />
                     一起听 · {roomId}
-                    <span className="text-md-on-surface-variant/80">
+                    <span className="text-md-on-surface-variant">
                       ({roomPresence.online || 1} 在线 · {roomPresence.listening} 收听)
                     </span>
                     {roomState && (
                       <span
                         className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                           roomState.isHost
-                            ? 'bg-md-primary/20 text-md-primary'
+                            ? 'bg-white/[0.12] text-md-on-surface'
                             : isDetached
                               ? 'bg-amber-500/20 text-amber-300'
-                              : 'bg-white/10 text-md-on-surface-variant'
+                              : 'bg-white/[0.08] text-md-on-surface-variant'
                         }`}
                       >
                         {roomState.isHost ? (
@@ -1174,16 +1174,16 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                     <button
                       onClick={() => void handleToggleMode()}
                       title="切换房间点歌与控制权限"
-                      className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-2.5 sm:px-3 py-1 text-xs font-medium text-md-on-surface transition-colors cursor-pointer"
+                      className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-2.5 sm:px-3 py-1 text-xs font-medium text-md-on-surface transition-colors cursor-pointer"
                     >
-                      {roomState.mode === 'host-only' ? <Lock className="w-3.5 h-3.5 text-amber-300" /> : <Unlock className="w-3.5 h-3.5 text-md-primary" />}
+                      {roomState.mode === 'host-only' ? <Lock className="w-3.5 h-3.5 text-amber-300" /> : <Unlock className="w-3.5 h-3.5 text-md-on-surface" />}
                       {roomState.mode === 'host-only' ? '仅房主控制' : '全员可点'}
                     </button>
                   ) : roomState && roomState.canTakeover !== false && (
                     <button
                       onClick={() => void handleTakeover()}
                       title="接管当前房间房主权限"
-                      className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-2.5 sm:px-3 py-1 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
+                      className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-2.5 sm:px-3 py-1 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
                     >
                       <Crown className="w-3.5 h-3.5" />
                       接管房主
@@ -1192,9 +1192,9 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
 
                   <button
                     onClick={() => setShowQueue((prev) => !prev)}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 sm:px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                    className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-full border px-2.5 sm:px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
                       showQueue
-                        ? 'border-md-primary/40 bg-md-primary/15 text-md-primary'
+                        ? 'border-white/25 bg-white/[0.12] text-md-on-surface'
                         : 'border-white/10 bg-white/5 hover:bg-white/10 text-md-on-surface'
                     }`}
                   >
@@ -1206,7 +1206,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                     isDetached ? (
                       <button
                         onClick={() => void handleResync()}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-md-primary/40 bg-md-primary/15 hover:bg-md-primary/25 px-2.5 sm:px-3 py-1 text-xs font-medium text-md-primary transition-colors cursor-pointer"
+                        className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/[0.12] hover:bg-white/[0.18] px-2.5 sm:px-3 py-1 text-xs font-medium text-md-on-surface transition-colors cursor-pointer"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
                         回到同步
@@ -1218,7 +1218,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                           setPlaybackRate(1);
                           showToast('已切换为自由听，可独立控制播放与进度', 'info');
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-2.5 sm:px-3 py-1 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
+                        className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-2.5 sm:px-3 py-1 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
                       >
                         自由听
                       </button>
@@ -1227,14 +1227,14 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
 
                   <button
                     onClick={() => void copyRoomShareLink(roomId)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-2.5 sm:px-3 py-1 text-xs font-medium text-md-on-surface transition-colors cursor-pointer"
+                    className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-2.5 sm:px-3 py-1 text-xs font-medium text-md-on-surface transition-colors cursor-pointer"
                   >
-                    {copiedRoomLink ? <Check className="w-3.5 h-3.5 text-md-primary" /> : <Link2 className="w-3.5 h-3.5" />}
+                    {copiedRoomLink ? <Check className="w-3.5 h-3.5 text-md-on-surface" /> : <Link2 className="w-3.5 h-3.5" />}
                     {copiedRoomLink ? '已复制链接' : '分享邀请'}
                   </button>
                   <button
                     onClick={handleLeaveRoom}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-2.5 sm:px-3 py-1 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
+                    className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 px-2.5 sm:px-3 py-1 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface transition-colors cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                     退出房间
@@ -1255,7 +1255,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                         value={roomInput}
                         onChange={(e) => setRoomInput(e.target.value)}
                         placeholder="输入房间号"
-                        className="w-28 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs text-md-on-surface outline-none focus:border-md-primary/60"
+                        className="w-28 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs text-md-on-surface outline-none focus:border-white/35"
                         autoFocus
                       />
                       <button
@@ -1285,7 +1285,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
             </div>
 
             {roomId && showQueue && (
-              <div className="absolute left-0 right-0 top-full mt-2 lg:max-w-xl rounded-xl border border-white/[0.08] bg-md-surface-container-low/95 backdrop-blur-xl p-3.5 sm:p-4 shadow-2xl z-40">
+              <div className="absolute left-0 right-0 top-full mt-2 md:max-w-lg lg:max-w-xl rounded-xl border border-white/[0.08] bg-md-surface-container-low/95 backdrop-blur-xl p-3.5 sm:p-4 shadow-2xl z-50">
                 <div className="flex items-center justify-between mb-2.5">
                   <div className="flex items-center gap-2 text-xs font-semibold text-md-on-surface">
                     <ListMusic className="w-4 h-4 text-md-primary" />
@@ -1315,7 +1315,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                     队列为空 — 在搜索或本地曲库点歌将自动加入待播队列
                   </p>
                 ) : (
-                  <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
+                  <div className="max-h-[min(14rem,42dvh)] overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
                     {roomState.queue.map((item, idx) => {
                       const canPromote = Boolean(roomState.isHost || roomState.mode === 'collaborative');
                       const canRemove = Boolean(roomState.isHost || item.addedByClientId === clientId);
@@ -1367,12 +1367,12 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
           </div>
 
           {/* Single-screen Minimalist Player + Lyrics Split Stage */}
-          <div className="w-full flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 gap-4 sm:gap-5 lg:gap-10">
-            {/* Player Column: clean open minimalist layout without heavy boxed glass cards */}
-            <div className="shrink-0 lg:col-span-5 lg:h-full lg:min-h-0 flex flex-col justify-between lg:justify-center lg:gap-7 pb-4 border-b border-white/[0.06] lg:border-b-0 lg:border-r lg:border-white/[0.06] lg:pb-0 lg:pr-10">
-              <div className="flex items-center gap-4 lg:flex-col lg:items-center lg:text-center lg:gap-5 min-w-0">
+          <div className="w-full flex-1 min-h-0 flex flex-col md:grid md:grid-cols-12 gap-3 sm:gap-4 md:gap-6 lg:gap-10">
+            {/* Player Column: compact horizontal on phones, balanced column on tablet/landscape/desktop */}
+            <div className="short-vh-player-col shrink-0 md:col-span-5 md:h-full md:min-h-0 flex flex-col justify-between md:justify-center md:gap-4 lg:gap-7 pb-3 sm:pb-4 border-b border-white/[0.06] md:border-b-0 md:border-r md:border-white/[0.06] md:pb-0 md:pr-6 lg:pr-10">
+              <div className="flex items-center gap-3.5 sm:gap-4 md:flex-col md:items-center md:text-center md:gap-3.5 lg:gap-5 min-w-0">
                 {/* Album cover */}
-                <div className="w-20 h-20 sm:w-24 sm:h-24 lg:w-[min(264px,32dvh)] lg:h-[min(264px,32dvh)] xl:w-[min(296px,35dvh)] xl:h-[min(296px,35dvh)] rounded-xl lg:rounded-2xl shrink-0 bg-md-surface-container-low relative overflow-hidden ring-1 ring-white/[0.08]">
+                <div className="short-vh-cover w-16 h-16 sm:w-20 sm:h-20 md:w-[clamp(92px,27dvh,220px)] md:h-[clamp(92px,27dvh,220px)] lg:w-[clamp(120px,31dvh,264px)] lg:h-[clamp(120px,31dvh,264px)] xl:w-[clamp(160px,34dvh,296px)] xl:h-[clamp(160px,34dvh,296px)] rounded-xl lg:rounded-2xl shrink-0 bg-md-surface-container-low relative overflow-hidden ring-1 ring-white/[0.08]">
                   {currentSong ? (
                     <img
                       src={albumCoverUrl(currentSong, 300)}
@@ -1383,20 +1383,20 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                     />
                   ) : (
                     <div className="w-full h-full flex flex-col items-center justify-center">
-                      <Music className="w-7 h-7 lg:w-12 lg:h-12 text-md-on-surface-variant/30" strokeWidth={1.5} />
+                      <Music className="w-6 h-6 sm:w-7 sm:h-7 lg:w-12 lg:h-12 text-md-on-surface-variant/30" strokeWidth={1.5} />
                     </div>
                   )}
                 </div>
 
                 {/* Track Info */}
-                <div className="min-w-0 flex-1 lg:w-full">
+                <div className="min-w-0 flex-1 md:w-full">
                   {currentSong ? (
                     <>
-                      <h2 className="text-lg sm:text-xl lg:text-[24px] font-semibold tracking-tight text-md-on-surface truncate leading-snug">
+                      <h2 className="text-base sm:text-lg md:text-xl lg:text-[24px] font-semibold tracking-tight text-md-on-surface truncate leading-snug">
                         {currentSong.songname}
                       </h2>
-                      <div className="mt-1 sm:mt-1.5 flex flex-wrap items-center lg:justify-center gap-2">
-                        <p className="text-xs sm:text-sm lg:text-[14px] text-md-on-surface-variant font-normal truncate">
+                      <div className="mt-0.5 sm:mt-1 flex flex-wrap items-center md:justify-center gap-1.5 sm:gap-2">
+                        <p className="text-xs sm:text-sm text-md-on-surface-variant font-normal truncate">
                           {formatSinger(currentSong.singer)}
                         </p>
                         {audioSourceMeta && (
@@ -1419,7 +1419,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -4 }}
                           aria-live="polite"
-                          className="mt-2 inline-flex max-w-full flex-wrap items-center lg:justify-center gap-x-2.5 gap-y-0.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-md-on-surface-variant"
+                          className="mt-1.5 inline-flex max-w-full flex-wrap items-center md:justify-center gap-x-2 gap-y-0.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 text-[11px] font-medium text-md-on-surface-variant"
                         >
                           <span className="truncate">
                             {roomPreviewOnly
@@ -1437,11 +1437,11 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                       )}
                     </>
                   ) : (
-                    <div className="text-md-on-surface-variant py-1 lg:py-2 flex flex-col lg:items-center">
-                      <p className="text-base sm:text-lg font-medium tracking-tight text-md-on-surface">
+                    <div className="text-md-on-surface-variant py-0.5 md:py-1.5 flex flex-col md:items-center">
+                      <p className="text-[15px] sm:text-base md:text-lg font-medium tracking-tight text-md-on-surface">
                         点击播放开始随机音乐
                       </p>
-                      <p className="text-xs sm:text-sm text-md-on-surface-variant/70 mt-1">
+                      <p className="text-xs sm:text-sm text-md-on-surface-variant/70 mt-0.5 sm:mt-1">
                         已授权时随机电台，未授权时随机本地曲库
                       </p>
                     </div>
@@ -1449,7 +1449,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                 </div>
               </div>
 
-              <div className="w-full max-w-sm lg:mx-auto">
+              <div className="w-full max-w-sm mx-auto">
                 {/* Progress Slider */}
                 {currentSong && (
                   <PlaybackProgressBar
@@ -1463,8 +1463,8 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                 )}
 
                 {/* Playback Controls */}
-                <div className="pt-3 lg:pt-2">
-                  <div className="flex items-center justify-between max-w-[230px] lg:max-w-[240px] mx-auto">
+                <div className="pt-2.5 sm:pt-3 md:pt-2">
+                  <div className="flex items-center justify-between max-w-[210px] sm:max-w-[230px] lg:max-w-[240px] mx-auto">
                     <div className="w-10 lg:w-11" />
 
                     <motion.button
@@ -1472,7 +1472,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                       whileTap={{ scale: 0.96 }}
                       onClick={handlePrimaryPlay}
                       disabled={resolvingPlay || audioLoading}
-                      className="w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-md-primary hover:bg-white text-md-on-primary flex items-center justify-center disabled:opacity-40 transition-colors shrink-0 cursor-pointer"
+                      className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-md-primary hover:bg-white text-md-on-primary flex items-center justify-center disabled:opacity-40 transition-colors shrink-0 cursor-pointer touch-manipulation"
                     >
                       {resolvingPlay || audioLoading
                         ? <Loader2 className="w-5 h-5 lg:w-6 lg:h-6 animate-spin" />
@@ -1488,7 +1488,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                       disabled={skipLocked || !currentSong}
                       title="下一首"
                       aria-label="下一首"
-                      className="w-10 h-10 lg:w-11 lg:h-11 flex items-center justify-center rounded-full text-md-on-surface-variant hover:text-md-on-surface hover:bg-white/[0.06] disabled:opacity-25 transition-colors shrink-0 cursor-pointer"
+                      className="w-10 h-10 lg:w-11 lg:h-11 flex items-center justify-center rounded-full text-md-on-surface-variant hover:text-md-on-surface hover:bg-white/[0.06] disabled:opacity-25 transition-colors shrink-0 cursor-pointer touch-manipulation"
                     >
                       <SkipForward className="w-5 h-5" strokeWidth={1.75} />
                     </motion.button>
@@ -1498,7 +1498,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
             </div>
 
             {/* Lyrics Stage: clean open canvas without heavy container border */}
-            <div className="relative flex-1 min-h-0 lg:col-span-7 lg:h-full rounded-2xl flex flex-col justify-center overflow-hidden">
+            <div className="relative flex-1 min-h-0 md:col-span-7 md:h-full rounded-2xl flex flex-col justify-center overflow-hidden">
               {currentSong ? (
                 <Lyrics
                   songmid={currentSong.songmid}
@@ -1533,7 +1533,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
 
       {/* Floating Mini Player Bar */}
       <div
-        className={`absolute bottom-4 left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-md lg:max-w-xl z-50 transition-all duration-300 ${
+        className={`absolute bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 w-[calc(100%-1.5rem)] sm:w-[calc(100%-2rem)] max-w-md lg:max-w-xl z-50 transition-all duration-300 ${
           showMiniPlayer
             ? 'opacity-100 pointer-events-auto translate-y-0 visible scale-100'
             : 'opacity-0 pointer-events-none translate-y-10 invisible scale-95 absolute'

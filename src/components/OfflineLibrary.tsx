@@ -339,7 +339,7 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
   return (
     <div className="absolute inset-0 z-10 flex flex-col bg-md-surface text-md-on-surface overflow-hidden">
       <div className="relative flex-1 overflow-y-auto custom-scrollbar z-10">
-        <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+        <div className="mx-auto max-w-6xl px-3.5 pt-4 pb-24 sm:px-6 sm:py-8 sm:pb-24">
           <div className="mb-6 flex flex-col gap-6 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-5 sm:p-6">
             <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
               <div className="flex items-center gap-4">
@@ -385,7 +385,7 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
                     </div>
                   )}
                 </div>
-                <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+                <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-3">
                   <div className="rounded-xl border border-white/[0.05] bg-white/[0.02] p-3.5">
                     <div className="text-[11px] font-medium text-md-on-surface-variant">离线歌曲</div>
                     <div className="mt-1.5 text-xl font-semibold text-md-on-surface">{stats?.totalTracks ?? 0}</div>
@@ -405,7 +405,7 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
                 </div>
               </div>
 
-              <div className="rounded-xl border border-white/[0.06] bg-white/[0.015] p-5 flex flex-col justify-between">
+              <div className="rounded-xl border border-white/[0.06] bg-white/[0.015] p-3.5 sm:p-5 flex flex-col justify-between">
                 <div>
                   <div className="mb-3.5 text-xs font-medium tracking-wide text-md-on-surface-variant">
                     曲库操作
@@ -427,7 +427,7 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
                       </div>
                     </button>
 
-                    <div className="rounded-xl border border-white/[0.05] bg-white/[0.02] px-4 py-3 flex items-center justify-between">
+                    <div className="rounded-xl border border-white/[0.05] bg-white/[0.02] px-3 sm:px-4 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="text-[13px] font-medium text-md-on-surface">最近缓存时间</div>
                         <div className="text-[12px] text-md-on-surface-variant mt-0.5">{formatTime(stats?.latestCachedAt || "")}</div>
@@ -440,7 +440,7 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
                       )}
                     </div>
 
-                    <div className="rounded-xl border border-white/[0.05] bg-white/[0.02] px-4 py-3 flex items-center justify-between">
+                    <div className="rounded-xl border border-white/[0.05] bg-white/[0.02] px-3 sm:px-4 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="text-[13px] font-medium text-md-on-surface">缓存上限</div>
                         <div className="text-[12px] text-md-on-surface-variant mt-0.5">达到上限后不再写入新缓存</div>
@@ -468,8 +468,8 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
             </div>
           </div>
 
-          <section className="min-h-[540px] rounded-2xl p-5 sm:p-6 border border-white/[0.06] bg-white/[0.02]">
-            <div className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/[0.06] pb-4">
+          <section className="min-h-[380px] sm:min-h-[540px] rounded-2xl p-3.5 sm:p-6 border border-white/[0.06] bg-white/[0.02]">
+            <div className="mb-4 sm:mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-white/[0.06] pb-3.5 sm:pb-4">
               <div>
                 <h2 className="text-base font-semibold tracking-tight text-md-on-surface">离线曲库列表</h2>
                 <p className="mt-0.5 text-xs text-md-on-surface-variant">
@@ -478,7 +478,7 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
                     : `共 ${total} 首离线歌曲，当前第 ${page}/${totalPages} 页`}
                 </p>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                 <div className="text-xs font-medium text-md-on-surface-variant bg-white/[0.04] border border-white/[0.06] px-3 py-1.5 rounded-full">
                   已选 {selectedSongmids.length} 首
                 </div>
@@ -514,7 +514,7 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
             </div>
 
             {total > PAGE_SIZE && (
-              <div className="mt-6 flex items-center justify-between rounded-xl bg-white/[0.02] px-5 py-3.5 border border-white/[0.06]">
+              <div className="mt-5 sm:mt-6 flex flex-wrap items-center justify-between gap-2.5 rounded-xl bg-white/[0.02] px-3.5 sm:px-5 py-3 sm:py-3.5 border border-white/[0.06]">
                 <div className="text-xs text-md-on-surface-variant">每页 {PAGE_SIZE} 首，共 {totalPages} 页</div>
                 <div className="flex items-center gap-2.5">
                   <button

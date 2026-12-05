@@ -219,17 +219,17 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
   };
 
   const renderModeNav = (compact = false) => (
-    <div className={compact ? 'grid grid-cols-3 gap-2' : 'space-y-2'}>
+    <div className={compact ? 'grid grid-cols-3 gap-1.5 sm:gap-2' : 'space-y-2'}>
       {panelModes.map(({ id, icon: Icon, label, description }) => {
         const isActive = activeMode === id;
         return (
           <button
             key={id}
             onClick={() => setActiveMode(id)}
-            className={`w-full flex items-center gap-3 rounded-xl border text-left transition-colors cursor-pointer ${
+            className={`w-full flex items-center rounded-xl border text-left transition-colors cursor-pointer ${
               compact
-                ? `justify-center px-3 py-2 text-[13px] font-medium ${isActive ? 'bg-white/[0.09] text-md-on-surface border-white/[0.14]' : 'bg-white/[0.02] text-md-on-surface-variant border-white/[0.06]'}`
-                : `px-3.5 py-2.5 ${isActive ? 'bg-white/[0.08] text-md-on-surface border-white/[0.12]' : 'bg-transparent text-md-on-surface-variant hover:text-md-on-surface hover:bg-white/[0.04] border-transparent'}`
+                ? `justify-center gap-1.5 px-2 sm:px-3 py-2 text-xs sm:text-[13px] font-medium whitespace-nowrap ${isActive ? 'bg-white/[0.09] text-md-on-surface border-white/[0.14]' : 'bg-white/[0.02] text-md-on-surface-variant border-white/[0.06]'}`
+                : `gap-3 px-3.5 py-2.5 ${isActive ? 'bg-white/[0.08] text-md-on-surface border-white/[0.12]' : 'bg-transparent text-md-on-surface-variant hover:text-md-on-surface hover:bg-white/[0.04] border-transparent'}`
             }`}
           >
             <Icon className="w-4 h-4 shrink-0" />
@@ -275,7 +275,7 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
     onBack?: () => void;
   }) => (
     <section className="h-full min-h-0 flex flex-col rounded-2xl bg-white/[0.02] border border-white/[0.06] overflow-hidden">
-      <div className="shrink-0 flex items-center justify-between gap-4 px-4 sm:px-5 py-3.5 border-b border-white/[0.06]">
+      <div className="shrink-0 flex items-center justify-between gap-2.5 sm:gap-4 px-3.5 sm:px-5 py-3 sm:py-3.5 border-b border-white/[0.06]">
         <div className="min-w-0">
           {onBack && (
             <button
@@ -293,7 +293,7 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
           <button
             onClick={() => playRandomTrack(tracks)}
             disabled={tracks.length === 0}
-            className="h-9 px-3.5 rounded-full bg-md-primary text-md-on-primary disabled:opacity-35 disabled:pointer-events-none text-xs font-medium flex items-center gap-1.5 hover:bg-white transition-colors cursor-pointer"
+            className="h-8 sm:h-9 px-3 sm:px-3.5 rounded-full bg-md-primary text-md-on-primary disabled:opacity-35 disabled:pointer-events-none text-xs font-medium flex items-center gap-1.5 hover:bg-white transition-colors cursor-pointer whitespace-nowrap"
           >
             <Shuffle className="w-3.5 h-3.5" />
             随机播放
@@ -311,7 +311,7 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4">
+      <div className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-4 pb-24 sm:pb-24">
         {loading ? (
           <div className="flex justify-center py-12"><Loader2 className="w-5 h-5 animate-spin text-md-on-surface-variant" /></div>
         ) : tracks.length > 0 ? (
@@ -375,7 +375,7 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
 
     return (
       <section className="h-full min-h-0 flex flex-col rounded-2xl bg-white/[0.02] border border-white/[0.06] overflow-hidden">
-        <div className="shrink-0 flex items-center justify-between gap-4 px-4 sm:px-5 py-3.5 border-b border-white/[0.06]">
+        <div className="shrink-0 flex items-center justify-between gap-2.5 sm:gap-4 px-3.5 sm:px-5 py-3 sm:py-3.5 border-b border-white/[0.06]">
           <div>
             <h3 className="text-base font-medium tracking-tight">在线歌单</h3>
             <p className="text-xs text-md-on-surface-variant mt-0.5">{playlists.length > 0 ? `${playlists.length} 个账号歌单` : 'QQ 音乐账号歌单'}</p>
@@ -390,11 +390,11 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
           </button>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4">
+        <div className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-4 pb-24 sm:pb-24">
           {playlistsLoading ? (
             <div className="flex justify-center py-12"><Loader2 className="w-5 h-5 animate-spin text-md-on-surface-variant" /></div>
           ) : playlists.length > 0 ? (
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
               {playlists.map((pl) => (
                 <button
                   key={pl.id}
@@ -433,26 +433,26 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
 
   return (
     <div className="h-full flex flex-col overflow-hidden bg-md-surface text-md-on-surface">
-      <div className="shrink-0 px-4 pt-4 lg:px-6 lg:pt-6 space-y-4">
+      <div className="shrink-0 px-3.5 pt-3.5 sm:px-4 sm:pt-4 md:px-6 md:pt-5 space-y-3 sm:space-y-4">
         <SearchBar query={query} onQueryChange={setQuery} onSearch={handleSearch} onClear={() => { setQuery(''); setSearchResults([]); }} />
 
-        <div className="lg:hidden">
+        <div className="md:hidden">
           {renderModeNav(true)}
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-hidden px-4 py-4 lg:px-6 lg:py-5">
-        <div className="h-full min-h-0 lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-5">
-          <aside className="hidden lg:flex min-h-0 flex-col rounded-2xl bg-white/[0.02] border border-white/[0.06] p-2.5">
+      <div className="flex-1 min-h-0 overflow-hidden px-3.5 py-3 sm:px-4 sm:py-4 md:px-6 md:py-5">
+        <div className="h-full min-h-0 md:grid md:grid-cols-[200px_minmax(0,1fr)] lg:grid-cols-[240px_minmax(0,1fr)] md:gap-5">
+          <aside className="hidden md:flex min-h-0 flex-col rounded-2xl bg-white/[0.02] border border-white/[0.06] p-2.5">
             <div className="px-3 py-2.5">
               <div className="text-xs font-medium text-md-on-surface-variant">电台分类</div>
             </div>
             {renderModeNav(false)}
           </aside>
 
-          <div className="h-full min-h-0 flex flex-col gap-4">
+          <div className="h-full min-h-0 flex flex-col gap-3 sm:gap-4">
             {searchResults.length > 0 && (
-              <section className="shrink-0 max-h-[38%] overflow-y-auto bg-white/[0.02] p-4 rounded-2xl border border-white/[0.06]">
+              <section className="shrink-0 max-h-[38%] overflow-y-auto bg-white/[0.02] p-3 sm:p-4 rounded-2xl border border-white/[0.06]">
                 <div className="text-xs font-medium text-md-on-surface-variant mb-2.5 ml-2 flex items-center gap-2">
                   {searchLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   搜索结果

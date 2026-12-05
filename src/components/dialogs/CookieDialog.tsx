@@ -102,11 +102,11 @@ export default function CookieDialog({ isOpen, onClose }: { isOpen: boolean; onC
 
     return (
         <Modal isOpen={isOpen} onClose={onClose}>
-            <div className="flex justify-between items-center mb-6">
-                <h2 className="text-[22px] font-normal tracking-tight text-md-on-surface">绑定授权账号</h2>
+            <div className="flex justify-between items-center mb-4 sm:mb-6">
+                <h2 className="text-[19px] sm:text-[22px] font-normal tracking-tight text-md-on-surface">绑定授权账号</h2>
                 <button onClick={onClose} className="text-md-on-surface-variant hover:bg-md-on-surface/5 p-2 rounded-full transition-colors">关闭</button>
             </div>
-            <div className="flex bg-md-surface p-1 rounded-full border border-md-outline-variant/30 mb-6">
+            <div className="flex bg-md-surface p-1 rounded-full border border-md-outline-variant/30 mb-4 sm:mb-6">
                 <button onClick={() => setTab('qr')} className={`flex-1 py-2 text-[14px] font-medium rounded-full transition-colors ${tab === 'qr' ? 'bg-md-secondary-container text-md-on-secondary-container' : 'text-md-on-surface-variant'}`}>扫码授权</button>
                 <button onClick={() => setTab('manual')} className={`flex-1 py-2 text-[14px] font-medium rounded-full transition-colors ${tab === 'manual' ? 'bg-md-secondary-container text-md-on-secondary-container' : 'text-md-on-surface-variant'}`}>手动填写</button>
             </div>
@@ -116,9 +116,9 @@ export default function CookieDialog({ isOpen, onClose }: { isOpen: boolean; onC
                     <button type="submit" disabled={saving} className="w-full rounded-full bg-md-primary text-md-on-primary py-3 font-medium transition-transform active:scale-[0.98] disabled:opacity-50">{saving ? '校验中...' : '保存'}</button>
                 </form>
             ) : (
-                <div className="flex flex-col items-center py-4 text-center">
-                    <div className="relative p-2 bg-white rounded-[20px] mb-6 shadow-sm border border-md-outline-variant/20">
-                        {qr.image ? <img src={qr.image} className="w-48 h-48 rounded-[12px]" /> : <div className="w-48 h-48 bg-zinc-100 rounded-[12px] flex items-center justify-center text-zinc-500 text-[13px] font-medium">加载中...</div>}
+                <div className="flex flex-col items-center py-2 sm:py-4 text-center">
+                    <div className="relative p-2 bg-white rounded-[20px] mb-4 sm:mb-6 shadow-sm border border-md-outline-variant/20">
+                        {qr.image ? <img src={qr.image} className="w-40 h-40 sm:w-48 sm:h-48 rounded-[12px]" /> : <div className="w-40 h-40 sm:w-48 sm:h-48 bg-zinc-100 rounded-[12px] flex items-center justify-center text-zinc-500 text-[13px] font-medium">加载中...</div>}
                         {qr.status === 65 && (
                             <div onClick={fetchQr} className="absolute inset-0 bg-black/80 flex flex-col items-center justify-center rounded-[20px] cursor-pointer text-white font-medium">
                                 <RefreshCw className="w-8 h-8 mb-3" />刷新二维码

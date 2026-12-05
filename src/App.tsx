@@ -115,10 +115,10 @@ export default function App() {
   ];
 
   return (
-    <div className="h-dvh flex flex-col lg:flex-row bg-md-surface text-md-on-surface overflow-hidden font-sans select-none relative">
-      {/* ============ MINIMALIST DESKTOP NAVIGATION RAIL ============ */}
-      <aside className="hidden lg:flex flex-col w-[72px] shrink-0 bg-md-surface border-r border-white/[0.06] py-5 items-center gap-2 z-20">
-        <div className="w-11 h-11 flex items-center justify-center mb-4">
+    <div className="h-dvh flex flex-col md:flex-row bg-md-surface text-md-on-surface overflow-hidden font-sans select-none relative">
+      {/* ============ MINIMALIST DESKTOP / TABLET NAVIGATION RAIL ============ */}
+      <aside className="hidden md:flex flex-col w-[64px] lg:w-[72px] shrink-0 bg-md-surface border-r border-white/[0.06] py-4 lg:py-5 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] items-center gap-2 z-20">
+        <div className="w-10 h-10 lg:w-11 lg:h-11 flex items-center justify-center mb-2 lg:mb-4">
           <div
             title="Echo Music"
             className="w-9 h-9 rounded-xl bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-md-on-surface"
@@ -127,16 +127,16 @@ export default function App() {
           </div>
         </div>
 
-        <nav className="flex-1 flex flex-col items-center gap-2.5 w-full mt-1">
+        <nav className="flex-1 flex flex-col items-center gap-2 lg:gap-2.5 w-full mt-1">
           {navItems.map(({ id, icon: Icon, label }) => {
             const isActive = tab === id;
             return (
               <button
                 key={id}
                 onClick={(e) => { setTab(id); handleRipple(e); }}
-                className="group flex flex-col items-center w-full relative px-2 py-1 cursor-pointer"
+                className="group flex flex-col items-center w-full relative px-1.5 lg:px-2 py-1 cursor-pointer"
               >
-                <div className="relative flex items-center justify-center w-12 h-8 rounded-full transition-colors duration-200">
+                <div className="relative flex items-center justify-center w-11 lg:w-12 h-8 rounded-full transition-colors duration-200">
                   {isActive && (
                     <motion.div
                       layoutId="activeTabPill"
@@ -158,10 +158,10 @@ export default function App() {
 
         <button
           onClick={(e) => { setShowSettings(true); handleRipple(e); }}
-          className="group flex flex-col items-center w-full relative px-2 py-1 mt-auto cursor-pointer"
+          className="group flex flex-col items-center w-full relative px-1.5 lg:px-2 py-1 mt-auto cursor-pointer"
           title={hasAnyAuthExpired ? '有平台 Cookie 已失效，请点击处理' : '设置'}
         >
-          <div className="relative flex items-center justify-center w-12 h-8 rounded-full text-md-on-surface-variant group-hover:text-md-on-surface transition-colors duration-200">
+          <div className="relative flex items-center justify-center w-11 lg:w-12 h-8 rounded-full text-md-on-surface-variant group-hover:text-md-on-surface transition-colors duration-200">
             <Settings className={`w-[1.125rem] h-[1.125rem] ${hasAnyAuthExpired ? 'text-amber-300' : ''}`} strokeWidth={1.75} />
             {hasAnyAuthExpired && (
               <span className="absolute top-0.5 right-2.5 flex h-2.5 w-2.5">
@@ -177,14 +177,14 @@ export default function App() {
       </aside>
 
       {/* ============ MAIN CONTENT ============ */}
-      <main className="flex-1 flex flex-col min-h-0 relative bg-md-surface z-10">
+      <main className="flex-1 min-w-0 flex flex-col min-h-0 relative bg-md-surface pt-[env(safe-area-inset-top)] z-10">
         <AnimatePresence>
           {visibleBannerAlerts.length > 0 && (
             <motion.div
               initial={{ opacity: 0, y: -12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -12 }}
-              className="shrink-0 z-40 border-b border-amber-500/35 bg-amber-500/15 backdrop-blur-md px-4 py-2.5 lg:px-6 space-y-2"
+              className="shrink-0 z-40 border-b border-amber-500/35 bg-amber-500/15 backdrop-blur-md px-3.5 py-2 sm:px-5 lg:px-6 space-y-2"
               role="alert"
             >
               {visibleBannerAlerts.map((alert) => {
@@ -192,16 +192,16 @@ export default function App() {
                 return (
                   <div
                     key={alert.platform}
-                    className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-[13px] text-amber-100"
+                    className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs sm:text-[13px] text-amber-100"
                   >
-                    <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <ShieldAlert className="w-4 h-4 shrink-0 text-amber-300" />
+                    <div className="flex items-start sm:items-center gap-2 min-w-0 flex-1">
+                      <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0 text-amber-300" />
                       <span className="shrink-0 rounded-full bg-amber-400/20 border border-amber-400/35 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
                         {isQQ ? 'QQ 音乐' : 'YouTube Music'}
                       </span>
-                      <span className="truncate font-medium">{alert.message}</span>
+                      <span className="line-clamp-2 sm:truncate font-medium">{alert.message}</span>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center justify-end gap-2 shrink-0">
                       <button
                         type="button"
                         onClick={() => {
@@ -233,10 +233,10 @@ export default function App() {
         <AnimatePresence mode="wait">
           {tab === 'panel' && (
             <motion.div key="panel" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex-1 flex flex-col min-h-0 bg-transparent">
-              <header className="shrink-0 h-14 flex items-center px-6 lg:px-8 border-b border-white/[0.06]">
-                <h2 className="text-lg font-medium tracking-tight">电台</h2>
+              <header className="shrink-0 h-12 sm:h-14 flex items-center px-4 sm:px-6 lg:px-8 border-b border-white/[0.06]">
+                <h2 className="text-base sm:text-lg font-medium tracking-tight">电台</h2>
               </header>
-              <div className="flex-1 overflow-hidden">
+              <div className="flex-1 min-h-0 overflow-hidden">
                 <Suspense fallback={<div className="h-full flex items-center justify-center text-md-on-surface-variant"><Loader2 className="w-6 h-6 animate-spin" /></div>}>
                   <MusicPanel isHost={!!cookie} />
                 </Suspense>
@@ -255,7 +255,7 @@ export default function App() {
       </main>
 
       {/* ============ MINIMALIST MOBILE BOTTOM BAR ============ */}
-      <nav className="lg:hidden shrink-0 h-[72px] bg-md-surface/95 border-t border-white/[0.06] flex items-center justify-around px-2 pb-[env(safe-area-inset-bottom)] z-50 backdrop-blur-md">
+      <nav className="md:hidden shrink-0 min-h-[60px] bg-md-surface/95 border-t border-white/[0.06] flex items-center justify-around px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] z-50 backdrop-blur-md">
         {[...navItems, { id: 'settings', icon: Settings, label: '设置' }].map(({ id, icon: Icon, label }) => {
           const isSettings = id === 'settings';
           const isActive = tab === id && !isSettings;
@@ -267,7 +267,7 @@ export default function App() {
                 else setTab(id as Tab);
                 handleRipple(e);
               }}
-              className="group flex flex-col items-center flex-1 relative py-1.5"
+              className="group flex flex-col items-center flex-1 relative py-1"
             >
               <div className="relative flex items-center justify-center w-14 h-7 rounded-full transition-colors duration-200">
                 {isActive && (
@@ -285,7 +285,7 @@ export default function App() {
                   </span>
                 )}
               </div>
-              <span className={`text-[11px] mt-1 font-medium tracking-wide transition-colors z-10 ${
+              <span className={`text-[11px] mt-0.5 font-medium tracking-wide transition-colors z-10 ${
                 isActive ? 'text-md-on-surface' : isSettings && hasAnyAuthExpired ? 'text-amber-300' : 'text-md-on-surface-variant/80'
               }`}>
                 {label}
@@ -295,7 +295,7 @@ export default function App() {
         })}
       </nav>
 
-      {/* ============ SETTINGS BOTTOM SHEET ============ */}
+      {/* ============ SETTINGS BOTTOM SHEET / MODAL ============ */}
       <AnimatePresence>
         {showSettings && (
           <>
@@ -310,20 +310,20 @@ export default function App() {
               aria-label="设置"
               initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }}
               transition={{ type: 'spring', damping: 30, stiffness: 320 }}
-              className="absolute inset-x-0 bottom-0 z-[70] max-w-md mx-auto lg:max-w-xl lg:bottom-auto lg:top-1/2 lg:-translate-y-1/2 lg:rounded-2xl bg-md-surface-container-low border border-white/[0.08] rounded-t-2xl overflow-hidden shadow-2xl"
+              className="absolute inset-x-0 bottom-0 z-[70] max-w-md mx-auto md:max-w-lg lg:max-w-xl md:bottom-auto md:top-1/2 md:-translate-y-1/2 md:rounded-2xl bg-md-surface-container-low border border-white/[0.08] rounded-t-2xl overflow-hidden shadow-2xl flex flex-col max-h-[85dvh]"
             >
-              <div className="shrink-0 flex flex-col items-center pt-4 pb-2 relative">
-                <div className="w-10 h-1 bg-md-outline-variant/40 rounded-full mb-4 lg:hidden" />
-                <h3 className="text-[22px] font-normal tracking-tight">设置</h3>
+              <div className="shrink-0 flex flex-col items-center pt-3.5 pb-2 relative">
+                <div className="w-10 h-1 bg-md-outline-variant/40 rounded-full mb-3 md:hidden" />
+                <h3 className="text-lg sm:text-[20px] font-medium tracking-tight">设置</h3>
                 <button 
                   onClick={() => setShowSettings(false)} 
-                  className="absolute right-4 top-4 p-2 text-md-on-surface-variant hover:bg-md-on-surface/5 rounded-full transition-colors"
+                  className="absolute right-3 top-2.5 p-2 text-md-on-surface-variant hover:bg-md-on-surface/5 rounded-full transition-colors cursor-pointer"
                 >
-                  <X className="w-6 h-6" />
+                  <X className="w-5 h-5" />
                 </button>
               </div>
               
-              <div className="overflow-y-auto p-6 space-y-4 max-h-[70vh]">
+              <div className="overflow-y-auto px-4 sm:px-6 pt-2 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4">
                 {/* Cookie */}
                 <div className={`rounded-2xl bg-md-surface border p-5 ${qqExpiredAlert ? 'border-amber-500/45' : 'border-white/[0.08]'}`}>
                   <div className="flex items-center justify-between mb-4">

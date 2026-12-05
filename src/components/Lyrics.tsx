@@ -160,7 +160,7 @@ const Lyrics = memo(function Lyrics({
         style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
       >
         <style>{`.lyrics-container::-webkit-scrollbar { display: none; }`}</style>
-        <div className="py-24 sm:py-28 lg:py-36 space-y-4 sm:space-y-5 text-center lyrics-container px-2" ref={scrollRef}>
+        <div className="short-vh-lyrics-pad py-14 sm:py-20 md:py-24 lg:py-32 space-y-3 sm:space-y-4 lg:space-y-5 text-center lyrics-container px-2" ref={scrollRef}>
           {lyrics.map((line, i) => {
             const isCurrent = i === activeIndex;
             return (
@@ -172,8 +172,8 @@ const Lyrics = memo(function Lyrics({
                   interactiveSeek ? 'cursor-pointer hover:bg-white/[0.03]' : ''
                 } ${
                   isCurrent
-                    ? 'text-md-on-surface font-semibold text-[18px] sm:text-[21px] lg:text-[23px] scale-[1.03] opacity-100'
-                    : 'text-md-on-surface-variant text-[14px] sm:text-[15px] lg:text-[16px] opacity-35 hover:opacity-75'
+                    ? 'text-md-on-surface font-semibold text-[17px] sm:text-[19px] md:text-[21px] lg:text-[23px] scale-[1.03] opacity-100'
+                    : 'text-md-on-surface-variant text-[13px] sm:text-[14px] lg:text-[15px] opacity-35 hover:opacity-75'
                 }`}
               >
                 <div>{line.text}</div>
@@ -181,8 +181,8 @@ const Lyrics = memo(function Lyrics({
                   <div
                     className={`mt-1 font-normal leading-snug ${
                       isCurrent
-                        ? 'text-[13px] sm:text-[14px] lg:text-[15px] text-md-on-surface/75'
-                        : 'text-[12px] sm:text-[13px] text-md-on-surface-variant/70'
+                        ? 'text-[12px] sm:text-[13px] lg:text-[14px] text-md-on-surface/75'
+                        : 'text-[11px] sm:text-[12px] lg:text-[13px] text-md-on-surface-variant/70'
                     }`}
                   >
                     {line.trans}
