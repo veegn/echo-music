@@ -116,50 +116,38 @@ export default function App() {
 
   return (
     <div className="h-dvh flex flex-col lg:flex-row bg-md-surface text-md-on-surface overflow-hidden font-sans select-none relative">
-      {/* ============ BACKGROUND GRADIENT MESH ============ */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
-        <div
-          className="absolute -top-[20%] -left-[10%] w-[55%] h-[55%] rounded-full"
-          style={{ background: 'radial-gradient(circle, rgba(16, 185, 129, 0.09) 0%, transparent 70%)' }}
-        />
-        <div
-          className="absolute -bottom-[20%] -right-[10%] w-[55%] h-[55%] rounded-full"
-          style={{ background: 'radial-gradient(circle, rgba(99, 102, 241, 0.09) 0%, transparent 70%)' }}
-        />
-      </div>
-
-      {/* ============ MD3 DESKTOP NAVIGATION RAIL ============ */}
-      <aside className="hidden lg:flex flex-col w-[80px] shrink-0 bg-md-surface-container/30 border-r border-white/5 py-4 items-center gap-2 z-20 backdrop-blur-xl">
-        <div className="w-12 h-12 flex items-center justify-center mb-4">
+      {/* ============ MINIMALIST DESKTOP NAVIGATION RAIL ============ */}
+      <aside className="hidden lg:flex flex-col w-[72px] shrink-0 bg-md-surface border-r border-white/[0.06] py-5 items-center gap-2 z-20">
+        <div className="w-11 h-11 flex items-center justify-center mb-4">
           <div
             title="Echo Music"
-            className="w-10 h-10 rounded-xl bg-md-primary flex items-center justify-center text-md-on-primary shadow-lg shadow-md-primary/20"
+            className="w-9 h-9 rounded-xl bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-md-on-surface"
           >
-            <Music className="w-5 h-5" strokeWidth={2.4} aria-label="Echo Music" />
+            <Music className="w-4 h-4" strokeWidth={2.2} aria-label="Echo Music" />
           </div>
         </div>
 
-        <nav className="flex-1 flex flex-col items-center gap-3 w-full mt-2">
+        <nav className="flex-1 flex flex-col items-center gap-2.5 w-full mt-1">
           {navItems.map(({ id, icon: Icon, label }) => {
             const isActive = tab === id;
             return (
               <button
                 key={id}
                 onClick={(e) => { setTab(id); handleRipple(e); }}
-                className="group flex flex-col items-center w-full relative px-2 py-1"
+                className="group flex flex-col items-center w-full relative px-2 py-1 cursor-pointer"
               >
-                <div className="relative flex items-center justify-center w-14 h-8 rounded-full transition-colors duration-300">
+                <div className="relative flex items-center justify-center w-12 h-8 rounded-full transition-colors duration-200">
                   {isActive && (
                     <motion.div
                       layoutId="activeTabPill"
-                      className="absolute inset-0 bg-md-primary/15 rounded-full border border-md-primary/20"
-                      transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                      className="absolute inset-0 bg-white/[0.08] rounded-full"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
                     />
                   )}
-                  <Icon className={`w-[1.125rem] h-[1.125rem] z-10 transition-colors ${isActive ? 'text-md-primary' : 'text-md-on-surface-variant group-hover:text-md-on-surface'}`} strokeWidth={isActive ? 2.5 : 2} />
+                  <Icon className={`w-[1.125rem] h-[1.125rem] z-10 transition-colors ${isActive ? 'text-md-on-surface' : 'text-md-on-surface-variant group-hover:text-md-on-surface'}`} strokeWidth={isActive ? 2.25 : 1.75} />
                 </div>
                 <span className={`text-[11px] mt-1 font-medium tracking-wide transition-colors z-10 ${
-                  isActive ? 'text-md-on-surface' : 'text-md-on-surface-variant group-hover:text-md-on-surface'
+                  isActive ? 'text-md-on-surface' : 'text-md-on-surface-variant/80 group-hover:text-md-on-surface'
                 }`}>
                   {label}
                 </span>
@@ -170,26 +158,26 @@ export default function App() {
 
         <button
           onClick={(e) => { setShowSettings(true); handleRipple(e); }}
-          className="group flex flex-col items-center w-full relative px-2 py-1 mt-auto"
+          className="group flex flex-col items-center w-full relative px-2 py-1 mt-auto cursor-pointer"
           title={hasAnyAuthExpired ? '有平台 Cookie 已失效，请点击处理' : '设置'}
         >
-          <div className="relative flex items-center justify-center w-14 h-8 rounded-full text-md-on-surface-variant group-hover:text-md-on-surface transition-colors duration-300">
-            <Settings className={`w-[1.125rem] h-[1.125rem] ${hasAnyAuthExpired ? 'text-amber-300' : ''}`} strokeWidth={2} />
+          <div className="relative flex items-center justify-center w-12 h-8 rounded-full text-md-on-surface-variant group-hover:text-md-on-surface transition-colors duration-200">
+            <Settings className={`w-[1.125rem] h-[1.125rem] ${hasAnyAuthExpired ? 'text-amber-300' : ''}`} strokeWidth={1.75} />
             {hasAnyAuthExpired && (
-              <span className="absolute top-0.5 right-3 flex h-2.5 w-2.5">
+              <span className="absolute top-0.5 right-2.5 flex h-2.5 w-2.5">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
                 <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-400 ring-2 ring-md-surface" />
               </span>
             )}
           </div>
-          <span className={`text-[11px] mt-1 font-medium tracking-wide ${hasAnyAuthExpired ? 'text-amber-300' : 'text-md-on-surface-variant group-hover:text-md-on-surface'}`}>
+          <span className={`text-[11px] mt-1 font-medium tracking-wide ${hasAnyAuthExpired ? 'text-amber-300' : 'text-md-on-surface-variant/80 group-hover:text-md-on-surface'}`}>
             设置
           </span>
         </button>
       </aside>
 
       {/* ============ MAIN CONTENT ============ */}
-      <main className="flex-1 flex flex-col min-h-0 relative bg-md-surface-container-lowest/90 lg:rounded-l-[2rem] lg:my-2 lg:mr-2 lg:overflow-hidden lg:border lg:border-white/5 lg:shadow-[0_24px_60px_-15px_rgba(0,0,0,0.8)] z-10 transition-colors duration-300">
+      <main className="flex-1 flex flex-col min-h-0 relative bg-md-surface z-10">
         <AnimatePresence>
           {visibleBannerAlerts.length > 0 && (
             <motion.div
@@ -245,8 +233,8 @@ export default function App() {
         <AnimatePresence mode="wait">
           {tab === 'panel' && (
             <motion.div key="panel" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex-1 flex flex-col min-h-0 bg-transparent">
-              <header className="shrink-0 h-16 flex items-center px-6 lg:px-8 border-b border-white/5 bg-white/2">
-                <h2 className="text-xl font-medium tracking-tight">电台</h2>
+              <header className="shrink-0 h-14 flex items-center px-6 lg:px-8 border-b border-white/[0.06]">
+                <h2 className="text-lg font-medium tracking-tight">电台</h2>
               </header>
               <div className="flex-1 overflow-hidden">
                 <Suspense fallback={<div className="h-full flex items-center justify-center text-md-on-surface-variant"><Loader2 className="w-6 h-6 animate-spin" /></div>}>
@@ -266,8 +254,8 @@ export default function App() {
         </AnimatePresence>
       </main>
 
-      {/* ============ MD3 MOBILE BOTTOM APP BAR ============ */}
-      <nav className="lg:hidden shrink-0 h-20 bg-md-surface-container/40 border-t border-white/5 flex items-center justify-around px-2 pb-[env(safe-area-inset-bottom)] z-50 backdrop-blur-xl">
+      {/* ============ MINIMALIST MOBILE BOTTOM BAR ============ */}
+      <nav className="lg:hidden shrink-0 h-[72px] bg-md-surface/95 border-t border-white/[0.06] flex items-center justify-around px-2 pb-[env(safe-area-inset-bottom)] z-50 backdrop-blur-md">
         {[...navItems, { id: 'settings', icon: Settings, label: '设置' }].map(({ id, icon: Icon, label }) => {
           const isSettings = id === 'settings';
           const isActive = tab === id && !isSettings;
@@ -279,26 +267,26 @@ export default function App() {
                 else setTab(id as Tab);
                 handleRipple(e);
               }}
-              className="group flex flex-col items-center flex-1 relative py-2"
+              className="group flex flex-col items-center flex-1 relative py-1.5"
             >
-              <div className="relative flex items-center justify-center w-16 h-8 rounded-full transition-colors duration-300">
+              <div className="relative flex items-center justify-center w-14 h-7 rounded-full transition-colors duration-200">
                 {isActive && (
                   <motion.div
                     layoutId="activeTabPillMobile"
-                    className="absolute inset-0 bg-md-primary/15 rounded-full border border-md-primary/20"
-                    transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                    className="absolute inset-0 bg-white/[0.08] rounded-full"
+                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
                   />
                 )}
-                <Icon className={`w-[1.25rem] h-[1.25rem] z-10 transition-colors ${isActive ? 'text-md-primary' : isSettings && hasAnyAuthExpired ? 'text-amber-300' : 'text-md-on-surface-variant'}`} strokeWidth={isActive ? 2.5 : 2} />
+                <Icon className={`w-[1.2rem] h-[1.2rem] z-10 transition-colors ${isActive ? 'text-md-on-surface' : isSettings && hasAnyAuthExpired ? 'text-amber-300' : 'text-md-on-surface-variant'}`} strokeWidth={isActive ? 2.25 : 1.75} />
                 {isSettings && hasAnyAuthExpired && (
-                  <span className="absolute top-0.5 right-3.5 z-20 flex h-2.5 w-2.5">
+                  <span className="absolute top-0 right-3 z-20 flex h-2.5 w-2.5">
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
                     <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-400 ring-2 ring-md-surface" />
                   </span>
                 )}
               </div>
-              <span className={`text-[12px] mt-1 font-medium tracking-wide transition-colors z-10 ${
-                isActive ? 'text-md-on-surface' : isSettings && hasAnyAuthExpired ? 'text-amber-300' : 'text-md-on-surface-variant'
+              <span className={`text-[11px] mt-1 font-medium tracking-wide transition-colors z-10 ${
+                isActive ? 'text-md-on-surface' : isSettings && hasAnyAuthExpired ? 'text-amber-300' : 'text-md-on-surface-variant/80'
               }`}>
                 {label}
               </span>
@@ -314,12 +302,15 @@ export default function App() {
             <motion.div
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
               onClick={() => setShowSettings(false)}
-              className="absolute inset-0 z-[60] bg-black/60 backdrop-blur-sm"
+              className="absolute inset-0 z-[60] bg-black/65 backdrop-blur-sm"
             />
             <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="设置"
               initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }}
-              transition={{ type: 'spring', damping: 28, stiffness: 300 }}
-              className="absolute inset-x-0 bottom-0 z-[70] max-w-md mx-auto lg:max-w-xl lg:bottom-auto lg:top-1/2 lg:-translate-y-1/2 lg:rounded-[28px] bg-md-surface-container-low rounded-t-[28px] overflow-hidden shadow-2xl"
+              transition={{ type: 'spring', damping: 30, stiffness: 320 }}
+              className="absolute inset-x-0 bottom-0 z-[70] max-w-md mx-auto lg:max-w-xl lg:bottom-auto lg:top-1/2 lg:-translate-y-1/2 lg:rounded-2xl bg-md-surface-container-low border border-white/[0.08] rounded-t-2xl overflow-hidden shadow-2xl"
             >
               <div className="shrink-0 flex flex-col items-center pt-4 pb-2 relative">
                 <div className="w-10 h-1 bg-md-outline-variant/40 rounded-full mb-4 lg:hidden" />
@@ -334,7 +325,7 @@ export default function App() {
               
               <div className="overflow-y-auto p-6 space-y-4 max-h-[70vh]">
                 {/* Cookie */}
-                <div className={`rounded-[20px] bg-md-surface border p-5 shadow-sm ${qqExpiredAlert ? 'border-amber-500/45' : 'border-md-outline-variant/20'}`}>
+                <div className={`rounded-2xl bg-md-surface border p-5 ${qqExpiredAlert ? 'border-amber-500/45' : 'border-white/[0.08]'}`}>
                   <div className="flex items-center justify-between mb-4">
                     <span className="font-medium tracking-tight">QQ 音乐授权</span>
                     <span className={`text-xs px-3 py-1 rounded-full font-medium ${
@@ -342,19 +333,19 @@ export default function App() {
                         ? 'bg-amber-500/20 text-amber-300'
                         : cookie
                           ? 'bg-md-primary-container text-md-on-primary-container'
-                          : 'bg-md-surface-container-highest text-md-on-surface-variant'
+                          : 'bg-white/[0.06] text-md-on-surface-variant'
                     }`}>
                       {qqExpiredAlert ? '登录已失效' : cookie ? '已绑定' : '未绑定'}
                     </span>
                   </div>
                   {qqExpiredAlert && (
-                    <div className="mb-4 rounded-2xl border border-amber-500/35 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-200 flex items-start gap-2">
+                    <div className="mb-4 rounded-xl border border-amber-500/35 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-200 flex items-start gap-2">
                       <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
                       <span>{qqExpiredAlert.message}</span>
                     </div>
                   )}
                   {cookie && (
-                    <div className="mb-4 rounded-2xl bg-md-surface-container-lowest border border-md-outline-variant/20 px-4 py-3">
+                    <div className="mb-4 rounded-xl bg-white/[0.02] border border-white/[0.07] px-4 py-3">
                       <div className="text-[12px] text-md-on-surface-variant mb-1">当前授权 QQ 号</div>
                       <div className="text-[15px] font-medium text-md-on-surface truncate">
                         {authorizedQQ || '未能从 Cookie 中识别'}
@@ -363,10 +354,10 @@ export default function App() {
                   )}
                   <button
                     onClick={() => { setShowCookie(true); setShowSettings(false); }}
-                    className={`w-full py-3 rounded-full font-medium text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer ${
+                    className={`w-full py-2.5 rounded-full font-medium text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer ${
                       qqExpiredAlert
                         ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
-                        : 'bg-md-secondary-container hover:bg-md-secondary-container/80 text-md-on-secondary-container'
+                        : 'bg-md-secondary-container hover:bg-white/[0.12] text-md-on-secondary-container'
                     }`}
                   >
                     {qqExpiredAlert ? '立即重新扫码授权' : cookie ? '更换 Cookie' : '绑定 QQ 音乐 Cookie'}
@@ -374,7 +365,7 @@ export default function App() {
                 </div>
 
                 {/* YouTube Music Auth */}
-                <div className={`rounded-[20px] bg-md-surface border p-5 shadow-sm ${(ytExpiredAlert || ytAuthStatus?.authExpired) ? 'border-amber-500/45' : 'border-md-outline-variant/20'}`}>
+                <div className={`rounded-2xl bg-md-surface border p-5 ${(ytExpiredAlert || ytAuthStatus?.authExpired) ? 'border-amber-500/45' : 'border-white/[0.08]'}`}>
                   <div className="flex items-center justify-between mb-3">
                     <span className="font-medium tracking-tight">YouTube Music 授权</span>
                     <span
@@ -385,7 +376,7 @@ export default function App() {
                             ? ytAuthStatus.hasSessionCookies
                               ? 'bg-md-primary-container text-md-on-primary-container'
                               : 'bg-amber-500/20 text-amber-300'
-                            : 'bg-md-surface-container-highest text-md-on-surface-variant'
+                            : 'bg-white/[0.06] text-md-on-surface-variant'
                       }`}
                     >
                       {(ytExpiredAlert || ytAuthStatus?.authExpired)
@@ -398,7 +389,7 @@ export default function App() {
                     </span>
                   </div>
                   {(ytExpiredAlert || ytAuthStatus?.authExpired) && (
-                    <div className="mb-3 rounded-2xl border border-amber-500/35 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-200 flex items-start gap-2">
+                    <div className="mb-3 rounded-xl border border-amber-500/35 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-200 flex items-start gap-2">
                       <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
                       <span>{ytExpiredAlert?.message || ytAuthStatus?.lastAuthError || 'YouTube Cookie 已失效，请重新导入登录态 Cookie'}</span>
                     </div>
@@ -412,10 +403,10 @@ export default function App() {
                   </p>
                   <button
                     onClick={() => { setShowYouTubeAuth(true); setShowSettings(false); }}
-                    className={`w-full py-3 rounded-full font-medium text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer ${
+                    className={`w-full py-2.5 rounded-full font-medium text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer ${
                       (ytExpiredAlert || ytAuthStatus?.authExpired)
                         ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
-                        : 'bg-md-secondary-container hover:bg-md-secondary-container/80 text-md-on-secondary-container'
+                        : 'bg-md-secondary-container hover:bg-white/[0.12] text-md-on-secondary-container'
                     }`}
                   >
                     {(ytExpiredAlert || ytAuthStatus?.authExpired)

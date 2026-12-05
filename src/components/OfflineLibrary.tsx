@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
   Library,
@@ -338,134 +337,120 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
   };
 
   return (
-    <div className="absolute inset-0 z-10 flex flex-col bg-[#0A080F]/95 text-md-on-surface overflow-hidden">
-      {/* Dynamic Glowing Ambient Mesh Background */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden opacity-30">
-        <div className="absolute -left-1/4 -top-1/4 h-[80%] w-[80%] rounded-full bg-[radial-gradient(circle,rgba(16,185,129,0.15),transparent_60%)] blur-[80px] animate-pulse" />
-        <div className="absolute -right-1/4 -bottom-1/4 h-[80%] w-[80%] rounded-full bg-[radial-gradient(circle,rgba(96,165,250,0.15),transparent_60%)] blur-[80px] animate-pulse" />
-      </div>
-
+    <div className="absolute inset-0 z-10 flex flex-col bg-md-surface text-md-on-surface overflow-hidden">
       <div className="relative flex-1 overflow-y-auto custom-scrollbar z-10">
-        <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-10">
-          <div className="glass-panel mb-8 flex flex-col gap-6 rounded-[32px] p-6 shadow-xl relative overflow-hidden">
-            <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
+        <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+          <div className="mb-6 flex flex-col gap-6 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-5 sm:p-6">
+            <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
               <div className="flex items-center gap-4">
-                <motion.button
+                <button
                   onClick={onClose}
-                  whileHover={{ scale: 1.05 }}
-                  whileTap={{ scale: 0.95 }}
-                  className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/10 bg-white/5 text-md-on-surface transition-colors hover:bg-white/10 hover:text-md-primary shadow-lg cursor-pointer"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.03] text-md-on-surface transition-colors hover:bg-white/[0.08] cursor-pointer"
                   title="返回大厅"
                 >
-                  <ArrowLeft className="h-5 w-5" />
-                </motion.button>
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
                 <div>
-                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.24em] text-md-primary">
-                    <Library className="h-4 w-4" />
-                    Offline Library
-                  </div>
-                  <h1 className="mt-1 text-2xl font-black tracking-tight sm:text-3xl bg-clip-text text-transparent bg-gradient-to-r from-white via-white to-white/70">
+                  <h1 className="text-xl font-semibold tracking-tight sm:text-2xl text-md-on-surface">
                     离线曲库
                   </h1>
-                  <p className="mt-1 text-sm text-md-on-surface-variant/80">
+                  <p className="mt-0.5 text-xs sm:text-sm text-md-on-surface-variant">
                     查看缓存统计，管理离线缓存，并直接播放离线音乐。
                   </p>
                 </div>
               </div>
 
               <div className="relative w-full max-w-md">
-                <Search className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-md-on-surface-variant opacity-60" />
+                <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-md-on-surface-variant/60" />
                 <input
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder="搜索歌曲、歌手、专辑、简介"
-                  className="w-full rounded-2xl border border-white/10 bg-white/5 py-3 pl-11 pr-4 text-sm text-md-on-surface outline-none focus:border-md-primary/60 focus:bg-white/10 transition-all placeholder:text-md-on-surface-variant/40 shadow-inner"
+                  className="w-full rounded-xl border border-white/[0.08] bg-white/[0.03] py-2.5 pl-10 pr-4 text-sm text-md-on-surface outline-none focus:border-white/25 focus:bg-white/[0.05] transition-colors placeholder:text-md-on-surface-variant/45"
                 />
               </div>
             </div>
 
-            <div className="grid gap-6 lg:grid-cols-[1.3fr_1fr]">
-              <div className="glass-panel rounded-[24px] p-6 shadow-inner relative overflow-hidden">
+            <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+              <div className="rounded-xl border border-white/[0.06] bg-white/[0.015] p-5">
                 <div className="mb-4 flex items-center justify-between gap-2">
-                  <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-md-primary">
+                  <div className="text-xs font-medium tracking-wide text-md-on-surface-variant">
                     曲库概览
                   </div>
                   {stats?.storageBackend && (
-                    <div className="rounded-full border border-md-primary/20 bg-md-primary/10 px-3 py-1 text-[11px] font-semibold text-md-primary">
+                    <div className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-md-on-surface-variant">
                       {stats.storageBackend === "s3"
                         ? `对象存储 · ${stats.storageBucket || "S3"}`
                         : "本地存储"}
                     </div>
                   )}
                 </div>
-                <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
-                  <div className="glass-panel rounded-2xl p-4 transition-all duration-300 hover:scale-[1.03] hover:shadow-lg hover:shadow-md-primary/5 hover:border-white/15">
-                    <div className="text-[11px] font-medium tracking-wider text-md-on-surface-variant opacity-75 uppercase">离线歌曲</div>
-                    <div className="mt-2 text-2xl font-extrabold text-md-on-surface">{stats?.totalTracks ?? 0}</div>
+                <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+                  <div className="rounded-xl border border-white/[0.05] bg-white/[0.02] p-3.5">
+                    <div className="text-[11px] font-medium text-md-on-surface-variant">离线歌曲</div>
+                    <div className="mt-1.5 text-xl font-semibold text-md-on-surface">{stats?.totalTracks ?? 0}</div>
                   </div>
-                  <div className="glass-panel rounded-2xl p-4 transition-all duration-300 hover:scale-[1.03] hover:shadow-lg hover:shadow-md-primary/5 hover:border-white/15">
-                    <div className="text-[11px] font-medium tracking-wider text-md-on-surface-variant opacity-75 uppercase">音频体积</div>
-                    <div className="mt-2 text-2xl font-extrabold text-md-on-surface">{formatSize(stats?.totalAudioSize ?? 0)}</div>
+                  <div className="rounded-xl border border-white/[0.05] bg-white/[0.02] p-3.5">
+                    <div className="text-[11px] font-medium text-md-on-surface-variant">音频体积</div>
+                    <div className="mt-1.5 text-xl font-semibold text-md-on-surface">{formatSize(stats?.totalAudioSize ?? 0)}</div>
                   </div>
-                  <div className="glass-panel rounded-2xl p-4 transition-all duration-300 hover:scale-[1.03] hover:shadow-lg hover:shadow-md-primary/5 hover:border-white/15">
-                    <div className="text-[11px] font-medium tracking-wider text-md-on-surface-variant opacity-75 uppercase">封面体积</div>
-                    <div className="mt-2 text-2xl font-extrabold text-md-on-surface">{formatSize(stats?.totalCoverSize ?? 0)}</div>
+                  <div className="rounded-xl border border-white/[0.05] bg-white/[0.02] p-3.5">
+                    <div className="text-[11px] font-medium text-md-on-surface-variant">封面体积</div>
+                    <div className="mt-1.5 text-xl font-semibold text-md-on-surface">{formatSize(stats?.totalCoverSize ?? 0)}</div>
                   </div>
-                  <div className="glass-panel rounded-2xl p-4 transition-all duration-300 hover:scale-[1.03] hover:shadow-lg hover:shadow-md-primary/5 hover:border-white/15">
-                    <div className="text-[11px] font-medium tracking-wider text-md-on-surface-variant opacity-75 uppercase">总缓存</div>
-                    <div className="mt-2 text-2xl font-extrabold text-md-on-surface">{formatSize(stats?.totalSize ?? 0)}</div>
+                  <div className="rounded-xl border border-white/[0.05] bg-white/[0.02] p-3.5">
+                    <div className="text-[11px] font-medium text-md-on-surface-variant">总缓存</div>
+                    <div className="mt-1.5 text-xl font-semibold text-md-on-surface">{formatSize(stats?.totalSize ?? 0)}</div>
                   </div>
                 </div>
               </div>
 
-              <div className="glass-panel rounded-[24px] p-6 flex flex-col justify-between shadow-inner relative overflow-hidden">
+              <div className="rounded-xl border border-white/[0.06] bg-white/[0.015] p-5 flex flex-col justify-between">
                 <div>
-                  <div className="mb-4 text-[11px] font-bold uppercase tracking-[0.2em] text-md-primary">
+                  <div className="mb-3.5 text-xs font-medium tracking-wide text-md-on-surface-variant">
                     曲库操作
                   </div>
-                  <div className="space-y-4">
-                    <motion.button
+                  <div className="space-y-2.5">
+                    <button
                       onClick={() => void handleRefreshLibrary()}
                       disabled={busy !== null}
-                      whileHover={busy === null ? { scale: 1.01 } : {}}
-                      whileTap={busy === null ? { scale: 0.99 } : {}}
-                      className="w-full rounded-2xl bg-md-primary/10 border border-md-primary/20 hover:bg-md-primary/20 text-md-primary px-4 py-3.5 text-left transition-colors flex items-start gap-3.5 cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="w-full rounded-xl bg-white/[0.05] border border-white/[0.08] hover:bg-white/[0.09] text-md-on-surface px-4 py-3 text-left transition-colors flex items-start gap-3 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      <RefreshCw className={`h-5 w-5 shrink-0 mt-0.5 text-md-primary ${busy === "refresh" ? "animate-spin" : ""}`} />
+                      <RefreshCw className={`h-4 w-4 shrink-0 mt-0.5 text-md-on-surface ${busy === "refresh" ? "animate-spin" : ""}`} />
                       <div>
-                        <div className="font-bold text-[14px]">
+                        <div className="font-medium text-[13px]">
                           {busy === "refresh" ? "正在刷新并校验缓存..." : "刷新曲库索引"}
                         </div>
-                        <div className="text-[12px] text-md-on-surface-variant/80 mt-0.5 font-medium">
+                        <div className="text-[12px] text-md-on-surface-variant mt-0.5">
                           {busy === "refresh" ? "检查歌词和封面文件，恢复缺失的缓存..." : "重新读取离线缓存目录并校验歌词封面"}
                         </div>
                       </div>
-                    </motion.button>
+                    </button>
 
-                    <div className="rounded-2xl border border-white/5 bg-white/3 px-4 py-3.5 flex items-center justify-between">
+                    <div className="rounded-xl border border-white/[0.05] bg-white/[0.02] px-4 py-3 flex items-center justify-between">
                       <div>
-                        <div className="text-[13px] font-bold text-md-on-surface">最近缓存时间</div>
-                        <div className="text-[12px] text-md-on-surface-variant font-medium mt-0.5">{formatTime(stats?.latestCachedAt || "")}</div>
+                        <div className="text-[13px] font-medium text-md-on-surface">最近缓存时间</div>
+                        <div className="text-[12px] text-md-on-surface-variant mt-0.5">{formatTime(stats?.latestCachedAt || "")}</div>
                       </div>
                       {stats?.cacheWritesPaused && (
                         <div className="text-right">
-                          <div className="text-[13px] font-bold text-md-error">写入已暂停</div>
-                          <div className="text-[12px] text-md-error/85 font-medium mt-0.5">空间不足</div>
+                          <div className="text-[13px] font-medium text-md-error">写入已暂停</div>
+                          <div className="text-[12px] text-md-error/85 mt-0.5">空间不足</div>
                         </div>
                       )}
                     </div>
 
-                    <div className="rounded-2xl border border-white/5 bg-white/3 px-4 py-3.5 flex items-center justify-between">
+                    <div className="rounded-xl border border-white/[0.05] bg-white/[0.02] px-4 py-3 flex items-center justify-between">
                       <div>
-                        <div className="text-[13px] font-bold text-md-on-surface">缓存上限</div>
-                        <div className="text-[12px] text-md-on-surface-variant/80 font-medium mt-0.5">达到上限后不再写入新缓存</div>
+                        <div className="text-[13px] font-medium text-md-on-surface">缓存上限</div>
+                        <div className="text-[12px] text-md-on-surface-variant mt-0.5">达到上限后不再写入新缓存</div>
                       </div>
                       <div>
                         <select
                           value={stats?.cacheLimit ?? 0}
                           onChange={(e) => void handleSetCacheLimit(Number(e.target.value))}
                           disabled={busy !== null}
-                          className="bg-[#15111E] border border-white/10 text-md-on-surface rounded-xl px-3 py-1.5 text-xs outline-none focus:border-md-primary/60 cursor-pointer transition-colors hover:bg-[#1E1929] disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="bg-md-surface-container border border-white/[0.08] text-md-on-surface rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-white/25 cursor-pointer transition-colors hover:bg-md-surface-container-high disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <option value={0}>无限制</option>
                           <option value={500 * 1024 * 1024}>500 MB</option>
@@ -483,33 +468,31 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
             </div>
           </div>
 
-          <section className="glass-panel min-h-[640px] rounded-[32px] p-6 shadow-xl border border-white/5">
-            <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/5 pb-5">
+          <section className="min-h-[540px] rounded-2xl p-5 sm:p-6 border border-white/[0.06] bg-white/[0.02]">
+            <div className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/[0.06] pb-4">
               <div>
-                <h2 className="text-lg font-bold tracking-tight text-md-on-surface">离线曲库列表</h2>
-                <p className="mt-1 text-[13px] text-md-on-surface-variant/70 font-medium">
+                <h2 className="text-base font-semibold tracking-tight text-md-on-surface">离线曲库列表</h2>
+                <p className="mt-0.5 text-xs text-md-on-surface-variant">
                   {loading
                     ? "正在读取离线缓存..."
                     : `共 ${total} 首离线歌曲，当前第 ${page}/${totalPages} 页`}
                 </p>
               </div>
-              <div className="flex items-center gap-4">
-                <div className="text-[13px] font-semibold text-md-on-surface-variant bg-white/5 border border-white/5 px-3 py-1.5 rounded-full shadow-inner">
+              <div className="flex items-center gap-3">
+                <div className="text-xs font-medium text-md-on-surface-variant bg-white/[0.04] border border-white/[0.06] px-3 py-1.5 rounded-full">
                   已选 {selectedSongmids.length} 首
                 </div>
-                <motion.button
+                <button
                   onClick={() => void handleBulkDelete()}
                   disabled={busy !== null || selectedSongmids.length === 0}
-                  whileHover={selectedSongmids.length > 0 ? { scale: 1.02 } : {}}
-                  whileTap={selectedSongmids.length > 0 ? { scale: 0.98 } : {}}
-                  className="rounded-full bg-md-error/15 border border-md-error/20 hover:bg-md-error/25 text-md-error px-5 py-2 text-[13px] font-bold disabled:cursor-not-allowed disabled:opacity-40 transition-colors shadow-lg cursor-pointer"
+                  className="rounded-full bg-md-error/15 border border-md-error/25 hover:bg-md-error/25 text-md-error px-4 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40 transition-colors cursor-pointer"
                 >
                   批量删除
-                </motion.button>
+                </button>
               </div>
             </div>
 
-            <div className="grid gap-3">
+            <div className="grid gap-2.5">
               {tracks.map((track) => (
                 <OfflineTrackItem 
                   key={track.songmid} 
@@ -521,37 +504,33 @@ export default function OfflineLibrary({ onClose }: { isOpen: boolean; onClose: 
               ))}
 
               {!loading && tracks.length === 0 && (
-                <div className="py-24 text-center">
-                  <div className="w-16 h-16 bg-white/5 rounded-2xl flex items-center justify-center mx-auto mb-4 border border-white/5 shadow-inner">
-                    <Library className="w-8 h-8 text-md-on-surface-variant opacity-60" />
+                <div className="py-20 text-center">
+                  <div className="w-12 h-12 bg-white/[0.04] rounded-xl flex items-center justify-center mx-auto mb-3 border border-white/[0.06]">
+                    <Library className="w-6 h-6 text-md-on-surface-variant/60" />
                   </div>
-                  <p className="text-[15px] font-semibold text-md-on-surface-variant opacity-80">当前还没有离线缓存音乐</p>
+                  <p className="text-sm font-medium text-md-on-surface-variant">当前还没有离线缓存音乐</p>
                 </div>
               )}
             </div>
 
             {total > PAGE_SIZE && (
-              <div className="mt-8 flex items-center justify-between rounded-[20px] bg-white/3 px-6 py-4 border border-white/5 shadow-inner">
-                <div className="text-xs text-md-on-surface-variant/80 font-medium">每页 {PAGE_SIZE} 首，共 {totalPages} 页</div>
-                <div className="flex items-center gap-3">
-                  <motion.button
+              <div className="mt-6 flex items-center justify-between rounded-xl bg-white/[0.02] px-5 py-3.5 border border-white/[0.06]">
+                <div className="text-xs text-md-on-surface-variant">每页 {PAGE_SIZE} 首，共 {totalPages} 页</div>
+                <div className="flex items-center gap-2.5">
+                  <button
                     onClick={() => setPage((current) => Math.max(1, current - 1))}
                     disabled={page <= 1}
-                    whileHover={page > 1 ? { scale: 1.03 } : {}}
-                    whileTap={page > 1 ? { scale: 0.97 } : {}}
-                    className="rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-md-on-surface hover:bg-white/10 disabled:opacity-40 transition-colors cursor-pointer"
+                    className="rounded-lg border border-white/[0.08] bg-white/[0.03] px-3.5 py-1.5 text-xs font-medium text-md-on-surface hover:bg-white/[0.08] disabled:opacity-40 transition-colors cursor-pointer"
                   >
                     上一页
-                  </motion.button>
-                  <motion.button
+                  </button>
+                  <button
                     onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
                     disabled={page >= totalPages}
-                    whileHover={page < totalPages ? { scale: 1.03 } : {}}
-                    whileTap={page < totalPages ? { scale: 0.97 } : {}}
-                    className="rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-md-on-surface hover:bg-white/10 disabled:opacity-40 transition-colors cursor-pointer"
+                    className="rounded-lg border border-white/[0.08] bg-white/[0.03] px-3.5 py-1.5 text-xs font-medium text-md-on-surface hover:bg-white/[0.08] disabled:opacity-40 transition-colors cursor-pointer"
                   >
                     下一页
-                  </motion.button>
+                  </button>
                 </div>
               </div>
             )}

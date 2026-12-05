@@ -58,10 +58,10 @@ interface SharedSpectrumAnalyzer {
 }
 
 const PALETTE: PaletteColor[] = [
-  { rgb: '16, 185, 129' },  // md-primary emerald
-  { rgb: '52, 211, 153' },  // md-secondary mint
-  { rgb: '99, 102, 241' },  // ambient indigo
-  { rgb: '96, 165, 250' },  // md-tertiary sky
+  { rgb: '244, 244, 245' }, // crisp alabaster white
+  { rgb: '212, 212, 216' }, // cool silver
+  { rgb: '161, 161, 170' }, // muted zinc mist
+  { rgb: '228, 228, 231' }, // soft pearl highlight
 ];
 
 const FRAME_INTERVAL_MS = 1000 / 30;
@@ -235,34 +235,34 @@ function buildParticles(
   height: number,
   rand: () => number,
 ): Particle[] {
-  const count = variant === 'stage' ? 40 : 24;
+  const count = variant === 'stage' ? 28 : 14;
   const particles: Particle[] = [];
   const minDim = Math.max(180, Math.min(width, height));
 
   for (let i = 0; i < count; i += 1) {
-    const depth = 0.45 + rand() * 0.85;
+    const depth = 0.45 + rand() * 0.75;
     const isOrbit = variant === 'stage' && i < Math.floor(count * 0.55);
-    const orbitRadius = isOrbit ? minDim * (0.11 + rand() * 0.34) : 0;
+    const orbitRadius = isOrbit ? minDim * (0.12 + rand() * 0.30) : 0;
     const orbitAngle = rand() * Math.PI * 2;
     particles.push({
       x: rand() * Math.max(width, 1),
       y: rand() * Math.max(height, 1),
-      vx: (rand() - 0.5) * (variant === 'stage' ? 14 : 10) * depth,
-      vy: -(6 + rand() * (variant === 'stage' ? 20 : 14)) * depth,
+      vx: (rand() - 0.5) * (variant === 'stage' ? 11 : 7) * depth,
+      vy: -(4 + rand() * (variant === 'stage' ? 14 : 9)) * depth,
       baseRadius:
         variant === 'stage'
-          ? 7 + rand() * 24 * depth
-          : 8 + rand() * 26 * depth,
+          ? 3.5 + rand() * 11 * depth
+          : 3 + rand() * 9 * depth,
       baseAlpha:
         variant === 'stage'
-          ? 0.16 + rand() * 0.36
-          : 0.10 + rand() * 0.22,
+          ? 0.14 + rand() * 0.28
+          : 0.06 + rand() * 0.14,
       phase: rand() * Math.PI * 2,
-      twinkleSpeed: 1.2 + rand() * 2.2,
+      twinkleSpeed: 1.0 + rand() * 1.8,
       colorIdx: Math.floor(rand() * PALETTE.length),
       orbitRadius,
       orbitAngle,
-      orbitSpeed: (rand() > 0.5 ? 1 : -1) * (0.18 + rand() * 0.34),
+      orbitSpeed: (rand() > 0.5 ? 1 : -1) * (0.16 + rand() * 0.28),
       depth,
     });
   }
@@ -272,15 +272,13 @@ function buildParticles(
 function buildHalos(variant: 'background' | 'stage', rand: () => number): GlowHalo[] {
   if (variant === 'stage') {
     return [
-      { nx: 0.5, ny: 0.46, radiusRatio: 0.44, colorIdx: 0, phase: rand() * 6, driftX: 0.04, driftY: 0.03, baseAlpha: 0.22 },
-      { nx: 0.44, ny: 0.52, radiusRatio: 0.36, colorIdx: 2, phase: rand() * 6, driftX: 0.06, driftY: 0.04, baseAlpha: 0.18 },
-      { nx: 0.57, ny: 0.42, radiusRatio: 0.30, colorIdx: 3, phase: rand() * 6, driftX: 0.05, driftY: 0.05, baseAlpha: 0.14 },
+      { nx: 0.5, ny: 0.46, radiusRatio: 0.40, colorIdx: 0, phase: rand() * 6, driftX: 0.03, driftY: 0.02, baseAlpha: 0.10 },
+      { nx: 0.45, ny: 0.52, radiusRatio: 0.32, colorIdx: 1, phase: rand() * 6, driftX: 0.04, driftY: 0.03, baseAlpha: 0.07 },
     ];
   }
   return [
-    { nx: 0.28, ny: 0.35, radiusRatio: 0.42, colorIdx: 0, phase: rand() * 6, driftX: 0.06, driftY: 0.04, baseAlpha: 0.13 },
-    { nx: 0.72, ny: 0.62, radiusRatio: 0.44, colorIdx: 2, phase: rand() * 6, driftX: 0.05, driftY: 0.06, baseAlpha: 0.12 },
-    { nx: 0.54, ny: 0.26, radiusRatio: 0.34, colorIdx: 3, phase: rand() * 6, driftX: 0.04, driftY: 0.05, baseAlpha: 0.08 },
+    { nx: 0.32, ny: 0.36, radiusRatio: 0.38, colorIdx: 0, phase: rand() * 6, driftX: 0.04, driftY: 0.03, baseAlpha: 0.045 },
+    { nx: 0.68, ny: 0.62, radiusRatio: 0.36, colorIdx: 2, phase: rand() * 6, driftX: 0.04, driftY: 0.04, baseAlpha: 0.04 },
   ];
 }
 
@@ -442,9 +440,9 @@ const MusicLightParticles = memo(function MusicLightParticles({
             ctx.beginPath();
             ctx.arc(centerX, centerY, ringRadius, 0, Math.PI * 2);
             ctx.strokeStyle = rIdx === 0
-              ? `rgba(16, 185, 129, ${ringAlpha.toFixed(3)})`
-              : `rgba(99, 102, 241, ${(ringAlpha * 0.85).toFixed(3)})`;
-            ctx.lineWidth = 1.25 + (playing ? rawBeat * 0.8 : 0);
+              ? `rgba(244, 244, 245, ${(ringAlpha * 0.85).toFixed(3)})`
+              : `rgba(161, 161, 170, ${(ringAlpha * 0.65).toFixed(3)})`;
+            ctx.lineWidth = 1 + (playing ? rawBeat * 0.65 : 0);
             ctx.stroke();
           }
         }

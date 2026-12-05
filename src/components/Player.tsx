@@ -33,7 +33,7 @@ const DRIFT_RATE_THRESHOLD_SEC = 0.6;
 const DRIFT_SEEK_THRESHOLD_SEC = 2.5;
 const FALLBACK_COVER =
   'data:image/svg+xml;utf8,' +
-  encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><rect width="300" height="300" fill="#1f2937"/><circle cx="150" cy="130" r="58" fill="#10b981" opacity=".45"/><path d="M114 195c44 26 85 10 102-28" fill="none" stroke="#d1fae5" stroke-width="14" stroke-linecap="round"/><circle cx="124" cy="122" r="10" fill="#ecfdf5"/><circle cx="176" cy="122" r="10" fill="#ecfdf5"/></svg>');
+  encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><rect width="300" height="300" fill="#18181b"/><circle cx="150" cy="132" r="46" fill="none" stroke="#3f3f46" stroke-width="6"/><circle cx="150" cy="132" r="10" fill="#71717a"/></svg>');
 
 interface AudioSourceBadgeMeta {
   id: string;
@@ -73,13 +73,14 @@ function getAudioSourceMeta(song: SongInfo | null): AudioSourceBadgeMeta | null 
       : rawQuality.toUpperCase();
   }
 
+  const badgeClass = 'border-white/[0.08] bg-white/[0.03] text-md-on-surface-variant';
   switch (sourceId) {
     case 'cache':
       return {
         id: sourceId,
         label: song.playSourceLabel || '离线缓存',
         qualityLabel,
-        badgeClass: 'border-emerald-400/25 bg-emerald-500/10 text-emerald-300',
+        badgeClass,
         Icon: HardDrive,
       };
     case 'qqmusic':
@@ -87,7 +88,7 @@ function getAudioSourceMeta(song: SongInfo | null): AudioSourceBadgeMeta | null 
         id: sourceId,
         label: song.playSourceLabel || 'QQ 音乐',
         qualityLabel,
-        badgeClass: 'border-sky-400/25 bg-sky-500/10 text-sky-300',
+        badgeClass,
         Icon: Disc3,
       };
     case 'youtube':
@@ -95,7 +96,7 @@ function getAudioSourceMeta(song: SongInfo | null): AudioSourceBadgeMeta | null 
         id: sourceId,
         label: song.playSourceLabel || 'YouTube Music',
         qualityLabel,
-        badgeClass: 'border-rose-400/25 bg-rose-500/10 text-rose-300',
+        badgeClass,
         Icon: Radio,
       };
     default:
@@ -103,7 +104,7 @@ function getAudioSourceMeta(song: SongInfo | null): AudioSourceBadgeMeta | null 
         id: sourceId,
         label: song.playSourceLabel || sourceId.toUpperCase(),
         qualityLabel,
-        badgeClass: 'border-indigo-400/25 bg-indigo-500/10 text-indigo-300',
+        badgeClass,
         Icon: Globe,
       };
   }
@@ -1083,20 +1084,8 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
         ? 'flex-1 relative pointer-events-auto'
         : 'absolute inset-0 z-40 pointer-events-none'
     }`}>
-      {/* ============ AMBIENT GLOW MESH + REACTIVE LIGHT PARTICLES ============ */}
+      {/* ============ SUBTLE MONOCHROME REACTIVE LIGHT PARTICLES ============ */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
-        <div
-          className={`absolute top-1/2 left-1/2 w-[560px] h-[560px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-opacity duration-700 ${
-            isPlaying && activeTab === 'player' ? 'opacity-100' : 'opacity-45'
-          }`}
-          style={{ background: 'radial-gradient(circle, rgba(16, 185, 129, 0.14) 0%, transparent 68%)' }}
-        />
-        <div
-          className={`absolute top-1/2 left-1/2 w-[500px] h-[500px] -translate-x-1/3 -translate-y-1/3 rounded-full transition-opacity duration-700 ${
-            isPlaying && activeTab === 'player' ? 'opacity-100' : 'opacity-45'
-          }`}
-          style={{ background: 'radial-gradient(circle, rgba(99, 102, 241, 0.12) 0%, transparent 68%)' }}
-        />
         <MusicLightParticles
           variant="background"
           active={backgroundParticlesActive}
@@ -1111,13 +1100,13 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
 
       {/* Full screen Player content container (single-screen fit without page scrolling) */}
       <div 
-        className={`flex-1 min-h-0 w-full overflow-hidden flex flex-col items-center p-3 sm:p-5 lg:p-6 relative z-10 transition-all duration-300 ${
+        className={`flex-1 min-h-0 w-full overflow-hidden flex flex-col items-center px-4 py-3 sm:px-6 sm:py-5 lg:px-10 lg:py-6 relative z-10 transition-all duration-300 ${
           activeTab === 'player' 
             ? 'opacity-100 pointer-events-auto scale-100' 
-            : 'opacity-0 pointer-events-none scale-[0.98] invisible absolute inset-0'
+            : 'opacity-0 pointer-events-none scale-[0.99] invisible absolute inset-0'
         }`}
       >
-        <div className="w-full max-w-6xl flex-1 min-h-0 flex flex-col gap-3 sm:gap-4 relative z-10">
+        <div className="w-full max-w-6xl flex-1 min-h-0 flex flex-col gap-3 sm:gap-5 relative z-10">
           {/* Audio element for playback */}
           <audio
             ref={audioRef}
@@ -1296,7 +1285,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
             </div>
 
             {roomId && showQueue && (
-              <div className="absolute left-0 right-0 top-full mt-2 lg:max-w-xl rounded-2xl border border-white/12 bg-md-surface-container/95 backdrop-blur-2xl p-3.5 sm:p-4 shadow-[0_24px_50px_-12px_rgba(0,0,0,0.85)] z-40">
+              <div className="absolute left-0 right-0 top-full mt-2 lg:max-w-xl rounded-xl border border-white/[0.08] bg-md-surface-container-low/95 backdrop-blur-xl p-3.5 sm:p-4 shadow-2xl z-40">
                 <div className="flex items-center justify-between mb-2.5">
                   <div className="flex items-center gap-2 text-xs font-semibold text-md-on-surface">
                     <ListMusic className="w-4 h-4 text-md-primary" />
@@ -1377,50 +1366,49 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
             )}
           </div>
 
-          {/* Single-screen Player + Lyrics Split Stage */}
-          <div className="w-full flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 gap-3 sm:gap-4 lg:gap-6">
-            {/* Player Card: compact horizontal header on mobile/tablet, full balanced column on desktop */}
-            <div className="shrink-0 lg:col-span-5 lg:h-full lg:min-h-0 flex flex-col justify-between lg:justify-evenly bg-white/[0.04] backdrop-blur-md rounded-[26px] lg:rounded-[32px] p-4 sm:p-5 lg:p-6 xl:p-7 shadow-[0_24px_50px_-15px_rgba(0,0,0,0.6)] border border-white/5 overflow-hidden">
-              <div className="flex items-center gap-3.5 sm:gap-4 lg:flex-col lg:items-center lg:text-center lg:gap-4 min-w-0">
+          {/* Single-screen Minimalist Player + Lyrics Split Stage */}
+          <div className="w-full flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 gap-4 sm:gap-5 lg:gap-10">
+            {/* Player Column: clean open minimalist layout without heavy boxed glass cards */}
+            <div className="shrink-0 lg:col-span-5 lg:h-full lg:min-h-0 flex flex-col justify-between lg:justify-center lg:gap-7 pb-4 border-b border-white/[0.06] lg:border-b-0 lg:border-r lg:border-white/[0.06] lg:pb-0 lg:pr-10">
+              <div className="flex items-center gap-4 lg:flex-col lg:items-center lg:text-center lg:gap-5 min-w-0">
                 {/* Album cover */}
-                <div className="w-20 h-20 sm:w-24 sm:h-24 lg:w-[min(264px,32dvh)] lg:h-[min(264px,32dvh)] xl:w-[min(304px,36dvh)] xl:h-[min(304px,36dvh)] rounded-2xl lg:rounded-[26px] shrink-0 bg-white/[0.03] relative overflow-hidden border border-white/10 shadow-xl">
+                <div className="w-20 h-20 sm:w-24 sm:h-24 lg:w-[min(264px,32dvh)] lg:h-[min(264px,32dvh)] xl:w-[min(296px,35dvh)] xl:h-[min(296px,35dvh)] rounded-xl lg:rounded-2xl shrink-0 bg-md-surface-container-low relative overflow-hidden ring-1 ring-white/[0.08]">
                   {currentSong ? (
                     <img
                       src={albumCoverUrl(currentSong, 300)}
                       alt="album cover"
-                      className="w-full h-full object-cover transition-transform duration-[2000ms] ease-out z-10 relative"
-                      style={{ transform: isPlaying ? 'scale(1.06)' : 'scale(1)' }}
+                      className="w-full h-full object-cover transition-transform duration-700 ease-out"
+                      style={{ transform: isPlaying ? 'scale(1.02)' : 'scale(1)' }}
                       onError={(e) => { (e.target as HTMLImageElement).src = FALLBACK_COVER; }}
                     />
                   ) : (
                     <div className="w-full h-full flex flex-col items-center justify-center">
-                      <Music className="w-8 h-8 lg:w-14 lg:h-14 text-md-on-surface-variant opacity-25" />
+                      <Music className="w-7 h-7 lg:w-12 lg:h-12 text-md-on-surface-variant/30" strokeWidth={1.5} />
                     </div>
                   )}
-                  {isPlaying && <div className="absolute inset-0 bg-black/10 transition-colors z-20" />}
                 </div>
 
                 {/* Track Info */}
                 <div className="min-w-0 flex-1 lg:w-full">
                   {currentSong ? (
                     <>
-                      <h2 className="text-lg sm:text-2xl lg:text-[26px] font-semibold tracking-tight text-md-on-surface truncate leading-tight">
+                      <h2 className="text-lg sm:text-xl lg:text-[24px] font-semibold tracking-tight text-md-on-surface truncate leading-snug">
                         {currentSong.songname}
                       </h2>
                       <div className="mt-1 sm:mt-1.5 flex flex-wrap items-center lg:justify-center gap-2">
-                        <p className="text-xs sm:text-sm lg:text-[15px] text-md-on-surface-variant tracking-wide font-medium truncate">
+                        <p className="text-xs sm:text-sm lg:text-[14px] text-md-on-surface-variant font-normal truncate">
                           {formatSinger(currentSong.singer)}
                         </p>
                         {audioSourceMeta && (
                           <span
                             data-audio-source={audioSourceMeta.id}
                             title={`当前音源：${audioSourceMeta.label}${audioSourceMeta.qualityLabel ? ` (${audioSourceMeta.qualityLabel})` : ''}`}
-                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] sm:text-[11px] font-medium tracking-wide shrink-0 ${audioSourceMeta.badgeClass}`}
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] sm:text-[11px] font-medium shrink-0 ${audioSourceMeta.badgeClass}`}
                           >
                             <audioSourceMeta.Icon className="w-3 h-3 shrink-0" />
                             <span>{audioSourceMeta.label}</span>
                             {audioSourceMeta.qualityLabel && (
-                              <span className="opacity-75 font-mono text-[10px]">{audioSourceMeta.qualityLabel}</span>
+                              <span className="opacity-70 font-mono text-[10px]">{audioSourceMeta.qualityLabel}</span>
                             )}
                           </span>
                         )}
@@ -1431,7 +1419,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -4 }}
                           aria-live="polite"
-                          className="mt-2 inline-flex max-w-full flex-wrap items-center lg:justify-center gap-x-2.5 gap-y-0.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-md-on-surface-variant"
+                          className="mt-2 inline-flex max-w-full flex-wrap items-center lg:justify-center gap-x-2.5 gap-y-0.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-md-on-surface-variant"
                         >
                           <span className="truncate">
                             {roomPreviewOnly
@@ -1450,10 +1438,10 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                     </>
                   ) : (
                     <div className="text-md-on-surface-variant py-1 lg:py-2 flex flex-col lg:items-center">
-                      <p className="text-base sm:text-lg lg:text-xl font-medium tracking-tight text-md-on-surface">
+                      <p className="text-base sm:text-lg font-medium tracking-tight text-md-on-surface">
                         点击播放开始随机音乐
                       </p>
-                      <p className="text-xs sm:text-sm opacity-75 mt-1">
+                      <p className="text-xs sm:text-sm text-md-on-surface-variant/70 mt-1">
                         已授权时随机电台，未授权时随机本地曲库
                       </p>
                     </div>
@@ -1461,7 +1449,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                 </div>
               </div>
 
-              <div className="w-full">
+              <div className="w-full max-w-sm lg:mx-auto">
                 {/* Progress Slider */}
                 {currentSong && (
                   <PlaybackProgressBar
@@ -1475,42 +1463,42 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                 )}
 
                 {/* Playback Controls */}
-                <div className="pt-3 lg:pt-4">
-                  <div className="flex items-center justify-between max-w-[260px] lg:max-w-[280px] mx-auto">
-                    <div className="w-11 lg:w-12" />
+                <div className="pt-3 lg:pt-2">
+                  <div className="flex items-center justify-between max-w-[230px] lg:max-w-[240px] mx-auto">
+                    <div className="w-10 lg:w-11" />
+
+                    <motion.button
+                      whileHover={{ scale: 1.04 }}
+                      whileTap={{ scale: 0.96 }}
+                      onClick={handlePrimaryPlay}
+                      disabled={resolvingPlay || audioLoading}
+                      className="w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-md-primary hover:bg-white text-md-on-primary flex items-center justify-center disabled:opacity-40 transition-colors shrink-0 cursor-pointer"
+                    >
+                      {resolvingPlay || audioLoading
+                        ? <Loader2 className="w-5 h-5 lg:w-6 lg:h-6 animate-spin" />
+                        : isPlaying
+                          ? <Pause className="w-5 h-5 lg:w-6 lg:h-6 fill-current" />
+                          : <Play className="w-5 h-5 lg:w-6 lg:h-6 fill-current ml-0.5" />}
+                    </motion.button>
 
                     <motion.button
                       whileHover={{ scale: 1.05 }}
                       whileTap={{ scale: 0.95 }}
-                      onClick={handlePrimaryPlay}
-                      disabled={resolvingPlay || audioLoading}
-                      className="w-14 h-14 sm:w-16 sm:h-16 rounded-[20px] lg:rounded-[22px] bg-md-primary hover:bg-md-primary/90 text-md-on-primary flex items-center justify-center shadow-lg shadow-md-primary/20 disabled:opacity-50 disabled:shadow-none transition-all shrink-0 cursor-pointer"
-                    >
-                      {resolvingPlay || audioLoading
-                        ? <Loader2 className="w-6 h-6 lg:w-7 lg:h-7 animate-spin" />
-                        : isPlaying
-                          ? <Pause className="w-6 h-6 lg:w-7 lg:h-7 fill-current" />
-                          : <Play className="w-6 h-6 lg:w-7 lg:h-7 fill-current ml-0.5" />}
-                    </motion.button>
-
-                    <motion.button
-                      whileHover={{ scale: 1.08 }}
-                      whileTap={{ scale: 0.92 }}
                       onClick={skipSong}
                       disabled={skipLocked || !currentSong}
                       title="下一首"
                       aria-label="下一首"
-                      className="w-11 h-11 lg:w-12 lg:h-12 flex items-center justify-center rounded-full text-md-on-surface-variant hover:text-md-on-surface hover:bg-white/5 disabled:opacity-30 transition-all shrink-0 cursor-pointer"
+                      className="w-10 h-10 lg:w-11 lg:h-11 flex items-center justify-center rounded-full text-md-on-surface-variant hover:text-md-on-surface hover:bg-white/[0.06] disabled:opacity-25 transition-colors shrink-0 cursor-pointer"
                     >
-                      <SkipForward className="w-5 h-5 lg:w-6 lg:h-6" />
+                      <SkipForward className="w-5 h-5" strokeWidth={1.75} />
                     </motion.button>
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* Lyrics Stage: occupies all remaining screen height seamlessly */}
-            <div className="relative flex-1 min-h-0 lg:col-span-7 lg:h-full rounded-[26px] lg:rounded-[32px] bg-white/[0.025] border border-white/5 backdrop-blur-md flex flex-col justify-center overflow-hidden">
+            {/* Lyrics Stage: clean open canvas without heavy container border */}
+            <div className="relative flex-1 min-h-0 lg:col-span-7 lg:h-full rounded-2xl flex flex-col justify-center overflow-hidden">
               {currentSong ? (
                 <Lyrics
                   songmid={currentSong.songmid}
@@ -1533,7 +1521,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
                     subscribeTime={subscribeTime}
                     className="absolute inset-0"
                   />
-                  <p className="relative z-10 text-md-on-surface-variant text-[15px] font-medium opacity-75 text-center px-5 py-2 rounded-full bg-md-surface/35 border border-white/5 backdrop-blur-sm">
+                  <p className="relative z-10 text-md-on-surface-variant/65 text-sm font-normal tracking-wide text-center">
                     暂无播放中的歌词
                   </p>
                 </div>
@@ -1553,7 +1541,7 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
       >
         <div 
           onClick={() => setActiveTab('player')}
-          className="w-full bg-white/[0.08] hover:bg-white/[0.12] border border-white/10 backdrop-blur-md rounded-2xl px-4 py-3 flex items-center justify-between shadow-[0_12px_40px_-12px_rgba(0,0,0,0.6)] cursor-pointer active:scale-[0.99] transition-all"
+          className="w-full bg-md-surface-container-low/95 hover:bg-md-surface-container border border-white/[0.08] backdrop-blur-md rounded-xl px-4 py-2.5 flex items-center justify-between shadow-xl cursor-pointer active:scale-[0.99] transition-all"
         >
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <img
@@ -1585,14 +1573,14 @@ export default function Player({ activeTab, setActiveTab }: PlayerProps) {
             <button
               onClick={handlePrimaryPlay}
               disabled={resolvingPlay || audioLoading}
-              className="w-10 h-10 rounded-xl bg-md-primary hover:bg-md-primary/90 text-md-on-primary flex items-center justify-center shadow-md shadow-md-primary/10 disabled:opacity-50 transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-full bg-md-primary hover:bg-white text-md-on-primary flex items-center justify-center disabled:opacity-40 transition-colors cursor-pointer"
             >
               {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
             </button>
             <button
               onClick={skipSong}
               disabled={skipLocked}
-              className="w-10 h-10 rounded-xl bg-white/5 hover:bg-white/10 text-md-on-surface flex items-center justify-center transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-full hover:bg-white/[0.08] text-md-on-surface-variant hover:text-md-on-surface flex items-center justify-center transition-colors cursor-pointer"
             >
               <SkipForward className="w-4 h-4" />
             </button>

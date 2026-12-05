@@ -108,7 +108,7 @@ const Lyrics = memo(function Lyrics({
           subscribeTime={subscribeTime}
           className="absolute inset-0"
         />
-        <span className="relative z-10 text-md-on-surface-variant text-[15px] font-medium px-4 py-1.5 rounded-full bg-md-surface/40 border border-white/5 backdrop-blur-sm">
+        <span className="relative z-10 text-md-on-surface-variant/75 text-sm font-normal tracking-wide">
           加载歌词...
         </span>
       </div>
@@ -130,12 +130,12 @@ const Lyrics = memo(function Lyrics({
           subscribeTime={subscribeTime}
           className="absolute inset-0"
         />
-        <div className="relative z-10 flex flex-col items-center gap-1.5 px-5 py-2.5 rounded-full bg-md-surface/35 border border-white/5 backdrop-blur-sm">
-          <span className="text-md-on-surface-variant text-[14px] sm:text-[15px] font-medium tracking-wide">
+        <div className="relative z-10 flex flex-col items-center gap-1.5">
+          <span className="text-md-on-surface-variant/70 text-sm font-normal tracking-wide">
             暂无歌词
           </span>
           {isPlaying && (
-            <span className="text-[11px] text-md-primary/80 tracking-wider">
+            <span className="text-[11px] text-md-on-surface-variant/45 tracking-wider">
               纯享律动光影
             </span>
           )}
@@ -172,8 +172,8 @@ const Lyrics = memo(function Lyrics({
                   interactiveSeek ? 'cursor-pointer hover:bg-white/[0.03]' : ''
                 } ${
                   isCurrent
-                    ? 'text-md-primary font-bold text-[19px] sm:text-[22px] lg:text-[24px] scale-[1.04] opacity-100'
-                    : 'text-md-on-surface-variant text-[14px] sm:text-[15px] lg:text-[16px] opacity-40 hover:opacity-75'
+                    ? 'text-md-on-surface font-semibold text-[18px] sm:text-[21px] lg:text-[23px] scale-[1.03] opacity-100'
+                    : 'text-md-on-surface-variant text-[14px] sm:text-[15px] lg:text-[16px] opacity-35 hover:opacity-75'
                 }`}
               >
                 <div>{line.text}</div>
@@ -181,8 +181,8 @@ const Lyrics = memo(function Lyrics({
                   <div
                     className={`mt-1 font-normal leading-snug ${
                       isCurrent
-                        ? 'text-[13px] sm:text-[14px] lg:text-[15px] text-md-primary/80'
-                        : 'text-[12px] sm:text-[13px] text-md-on-surface-variant/75'
+                        ? 'text-[13px] sm:text-[14px] lg:text-[15px] text-md-on-surface/75'
+                        : 'text-[12px] sm:text-[13px] text-md-on-surface-variant/70'
                     }`}
                   >
                     {line.trans}

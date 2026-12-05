@@ -226,10 +226,10 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
           <button
             key={id}
             onClick={() => setActiveMode(id)}
-            className={`w-full flex items-center gap-3 rounded-[18px] border text-left transition-colors ${
+            className={`w-full flex items-center gap-3 rounded-xl border text-left transition-colors cursor-pointer ${
               compact
-                ? `justify-center px-3 py-2 text-[13px] font-medium ${isActive ? 'bg-md-primary-container text-md-on-primary-container border-transparent' : 'bg-md-surface-container text-md-on-surface-variant border-md-outline-variant/20'}`
-                : `px-4 py-3 ${isActive ? 'bg-md-primary-container text-md-on-primary-container border-transparent shadow-sm' : 'bg-md-surface-container-low text-md-on-surface hover:bg-md-surface-container-high border-md-outline-variant/20'}`
+                ? `justify-center px-3 py-2 text-[13px] font-medium ${isActive ? 'bg-white/[0.09] text-md-on-surface border-white/[0.14]' : 'bg-white/[0.02] text-md-on-surface-variant border-white/[0.06]'}`
+                : `px-3.5 py-2.5 ${isActive ? 'bg-white/[0.08] text-md-on-surface border-white/[0.12]' : 'bg-transparent text-md-on-surface-variant hover:text-md-on-surface hover:bg-white/[0.04] border-transparent'}`
             }`}
           >
             <Icon className="w-4 h-4 shrink-0" />
@@ -244,11 +244,11 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
   );
 
   const AuthRequired = ({ title }: { title: string }) => (
-    <div className="h-full min-h-[280px] flex items-center justify-center rounded-[24px] border border-dashed border-md-outline-variant/40 bg-md-surface-container-low px-6 text-center">
+    <div className="h-full min-h-[280px] flex items-center justify-center rounded-2xl border border-dashed border-white/[0.08] bg-white/[0.015] px-6 text-center">
       <div className="max-w-sm">
-        <Cloud className="w-10 h-10 mx-auto mb-4 text-md-primary" />
-        <h3 className="text-[18px] font-medium tracking-tight text-md-on-surface">{title}</h3>
-        <p className="mt-2 text-[13px] leading-relaxed text-md-on-surface-variant">
+        <Cloud className="w-9 h-9 mx-auto mb-3.5 text-md-on-surface-variant/70" strokeWidth={1.5} />
+        <h3 className="text-base font-medium tracking-tight text-md-on-surface">{title}</h3>
+        <p className="mt-1.5 text-xs leading-relaxed text-md-on-surface-variant">
           绑定 QQ 音乐 Cookie 后可加载在线电台和账号歌单。
         </p>
       </div>
@@ -274,38 +274,38 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
     onRefresh?: () => void;
     onBack?: () => void;
   }) => (
-    <section className="h-full min-h-0 flex flex-col rounded-[24px] bg-md-surface-container-low border border-md-outline-variant/20 overflow-hidden">
-      <div className="shrink-0 flex items-center justify-between gap-4 px-4 sm:px-5 py-4 border-b border-md-outline-variant/20">
+    <section className="h-full min-h-0 flex flex-col rounded-2xl bg-white/[0.02] border border-white/[0.06] overflow-hidden">
+      <div className="shrink-0 flex items-center justify-between gap-4 px-4 sm:px-5 py-3.5 border-b border-white/[0.06]">
         <div className="min-w-0">
           {onBack && (
             <button
               onClick={onBack}
-              className="mb-2 flex items-center gap-1 text-[13px] font-medium text-md-primary hover:bg-md-primary/10 px-2 py-1 rounded-full transition-colors w-fit"
+              className="mb-1.5 flex items-center gap-1 text-xs font-medium text-md-on-surface-variant hover:text-md-on-surface px-2 py-1 rounded-full hover:bg-white/[0.06] transition-colors w-fit cursor-pointer"
             >
-              <ChevronRight className="w-4 h-4 rotate-180" />
+              <ChevronRight className="w-3.5 h-3.5 rotate-180" />
               返回歌单
             </button>
           )}
-          <h3 className="text-[18px] font-medium tracking-tight truncate">{title}</h3>
-          <p className="text-[13px] text-md-on-surface-variant mt-0.5 truncate">{subtitle}</p>
+          <h3 className="text-base font-medium tracking-tight truncate">{title}</h3>
+          <p className="text-xs text-md-on-surface-variant mt-0.5 truncate">{subtitle}</p>
         </div>
         <div className="shrink-0 flex items-center gap-2">
           <button
             onClick={() => playRandomTrack(tracks)}
             disabled={tracks.length === 0}
-            className="h-10 px-3 rounded-full bg-md-primary-container text-md-on-primary-container disabled:opacity-40 disabled:pointer-events-none text-[13px] font-medium flex items-center gap-2 hover:bg-md-primary-container/80 transition-colors"
+            className="h-9 px-3.5 rounded-full bg-md-primary text-md-on-primary disabled:opacity-35 disabled:pointer-events-none text-xs font-medium flex items-center gap-1.5 hover:bg-white transition-colors cursor-pointer"
           >
-            <Shuffle className="w-4 h-4" />
+            <Shuffle className="w-3.5 h-3.5" />
             随机播放
           </button>
           {onRefresh && (
             <button
               onClick={onRefresh}
               disabled={loading}
-              className="w-10 h-10 rounded-full bg-md-surface-container text-md-on-surface-variant hover:text-md-on-surface hover:bg-md-surface-container-highest disabled:opacity-50 transition-colors flex items-center justify-center"
+              className="w-9 h-9 rounded-full border border-white/[0.08] bg-white/[0.03] text-md-on-surface-variant hover:text-md-on-surface hover:bg-white/[0.08] disabled:opacity-50 transition-colors flex items-center justify-center cursor-pointer"
               title="刷新"
             >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             </button>
           )}
         </div>
@@ -313,7 +313,7 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
 
       <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4">
         {loading ? (
-          <div className="flex justify-center py-12"><Loader2 className="w-6 h-6 animate-spin text-md-primary" /></div>
+          <div className="flex justify-center py-12"><Loader2 className="w-5 h-5 animate-spin text-md-on-surface-variant" /></div>
         ) : tracks.length > 0 ? (
           <TrackList tracks={tracks} onAddSong={requestPlay} />
         ) : (
@@ -374,25 +374,25 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
     }
 
     return (
-      <section className="h-full min-h-0 flex flex-col rounded-[24px] bg-md-surface-container-low border border-md-outline-variant/20 overflow-hidden">
-        <div className="shrink-0 flex items-center justify-between gap-4 px-4 sm:px-5 py-4 border-b border-md-outline-variant/20">
+      <section className="h-full min-h-0 flex flex-col rounded-2xl bg-white/[0.02] border border-white/[0.06] overflow-hidden">
+        <div className="shrink-0 flex items-center justify-between gap-4 px-4 sm:px-5 py-3.5 border-b border-white/[0.06]">
           <div>
-            <h3 className="text-[18px] font-medium tracking-tight">在线歌单</h3>
-            <p className="text-[13px] text-md-on-surface-variant mt-0.5">{playlists.length > 0 ? `${playlists.length} 个账号歌单` : 'QQ 音乐账号歌单'}</p>
+            <h3 className="text-base font-medium tracking-tight">在线歌单</h3>
+            <p className="text-xs text-md-on-surface-variant mt-0.5">{playlists.length > 0 ? `${playlists.length} 个账号歌单` : 'QQ 音乐账号歌单'}</p>
           </div>
           <button
             onClick={fetchHostPlaylists}
             disabled={playlistsLoading}
-            className="w-10 h-10 rounded-full bg-md-surface-container text-md-on-surface-variant hover:text-md-on-surface hover:bg-md-surface-container-highest disabled:opacity-50 transition-colors flex items-center justify-center"
+            className="w-9 h-9 rounded-full border border-white/[0.08] bg-white/[0.03] text-md-on-surface-variant hover:text-md-on-surface hover:bg-white/[0.08] disabled:opacity-50 transition-colors flex items-center justify-center cursor-pointer"
             title="刷新"
           >
-            <RefreshCw className={`w-4 h-4 ${playlistsLoading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${playlistsLoading ? 'animate-spin' : ''}`} />
           </button>
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4">
           {playlistsLoading ? (
-            <div className="flex justify-center py-12"><Loader2 className="w-6 h-6 animate-spin text-md-primary" /></div>
+            <div className="flex justify-center py-12"><Loader2 className="w-5 h-5 animate-spin text-md-on-surface-variant" /></div>
           ) : playlists.length > 0 ? (
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
               {playlists.map((pl) => (
@@ -441,20 +441,19 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-hidden px-4 py-4 lg:px-6 lg:py-6">
-        <div className="h-full min-h-0 lg:grid lg:grid-cols-[280px_minmax(0,1fr)] lg:gap-6">
-          <aside className="hidden lg:flex min-h-0 flex-col rounded-[24px] bg-md-surface-container-low border border-md-outline-variant/20 p-3">
-            <div className="px-2 py-3">
-              <div className="text-[11px] font-bold text-md-primary uppercase tracking-widest">电台分类</div>
-              <div className="mt-1 text-[13px] text-md-on-surface-variant">选择内容来源</div>
+      <div className="flex-1 min-h-0 overflow-hidden px-4 py-4 lg:px-6 lg:py-5">
+        <div className="h-full min-h-0 lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-5">
+          <aside className="hidden lg:flex min-h-0 flex-col rounded-2xl bg-white/[0.02] border border-white/[0.06] p-2.5">
+            <div className="px-3 py-2.5">
+              <div className="text-xs font-medium text-md-on-surface-variant">电台分类</div>
             </div>
             {renderModeNav(false)}
           </aside>
 
-          <main className="h-full min-h-0 flex flex-col gap-4">
+          <div className="h-full min-h-0 flex flex-col gap-4">
             {searchResults.length > 0 && (
-              <section className="shrink-0 max-h-[38%] overflow-y-auto bg-md-surface-container-low p-4 rounded-[24px] border border-md-outline-variant/20">
-                <div className="text-[11px] font-bold text-md-primary uppercase tracking-widest mb-3 ml-2 flex items-center gap-2">
+              <section className="shrink-0 max-h-[38%] overflow-y-auto bg-white/[0.02] p-4 rounded-2xl border border-white/[0.06]">
+                <div className="text-xs font-medium text-md-on-surface-variant mb-2.5 ml-2 flex items-center gap-2">
                   {searchLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   搜索结果
                 </div>
@@ -465,7 +464,7 @@ export default function MusicPanel({ isHost }: { isHost: boolean }) {
             <div className="flex-1 min-h-0">
               {renderActiveContent()}
             </div>
-          </main>
+          </div>
         </div>
       </div>
     </div>

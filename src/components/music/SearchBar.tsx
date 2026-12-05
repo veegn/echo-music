@@ -10,14 +10,14 @@ interface SearchBarProps {
 
 export default function SearchBar({ query, onQueryChange, onSearch, onClear }: SearchBarProps) {
   return (
-    <div className="shrink-0 p-4 border-b border-md-surface-container bg-md-surface/50">
+    <div className="shrink-0 pb-2">
       <form onSubmit={onSearch} className="relative">
-        <Search className="w-[18px] h-[18px] absolute left-4 top-1/2 -translate-y-1/2 text-md-on-surface-variant" />
+        <Search className="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 text-md-on-surface-variant/70" />
         <input
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
           placeholder="搜索歌曲或专辑..."
-          className="w-full bg-md-surface-container-highest border border-md-outline-variant/30 rounded-full py-3.5 pl-[44px] pr-[44px] text-[15px] text-md-on-surface outline-none focus:border-md-primary/60 transition-colors shadow-sm"
+          className="w-full bg-white/[0.03] border border-white/[0.08] rounded-xl py-2.5 pl-10 pr-10 text-sm text-md-on-surface outline-none focus:border-white/25 focus:bg-white/[0.05] transition-colors"
         />
         {query.trim() && (
           <button

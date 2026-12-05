@@ -73,7 +73,7 @@ const PlaybackProgressBar = memo(function PlaybackProgressBar({
           onTouchEnd={handleCommit}
           onKeyUp={handleCommit}
           disabled={disabled}
-          className="w-full h-1 bg-white/10 rounded-lg appearance-none cursor-pointer accent-md-primary focus:outline-none transition-all group-hover/slider:h-1.5 disabled:cursor-wait disabled:opacity-60"
+          className="w-full h-[3px] bg-white/10 rounded-full appearance-none cursor-pointer accent-md-primary focus:outline-none transition-all group-hover/slider:h-1 disabled:cursor-wait disabled:opacity-60"
           style={{
             background: `linear-gradient(to right, var(--color-md-primary) 0%, var(--color-md-primary) ${progressPct}%, rgba(255,255,255,0.1) ${progressPct}%, rgba(255,255,255,0.1) 100%)`,
           }}

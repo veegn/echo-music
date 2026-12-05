@@ -112,7 +112,7 @@ export default function AudioSourceSettings({ isOpen }: AudioSourceSettingsProps
   };
 
   return (
-    <div className="rounded-[20px] bg-md-surface border border-md-outline-variant/20 p-5 shadow-sm">
+    <div className="rounded-2xl bg-md-surface border border-white/[0.08] p-5">
       <div className="flex items-center justify-between gap-3 mb-2">
         <span className="font-medium tracking-tight">音源解析顺序</span>
         <div className="flex items-center gap-2">
@@ -121,13 +121,13 @@ export default function AudioSourceSettings({ isOpen }: AudioSourceSettingsProps
               type="button"
               onClick={() => void persistPriority([], true)}
               disabled={saving || loading}
-              className="inline-flex items-center gap-1 rounded-full border border-md-outline-variant/30 px-2.5 py-1 text-[11px] font-medium text-md-on-surface-variant hover:text-md-on-surface hover:bg-md-on-surface/5 disabled:opacity-40 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] px-2.5 py-1 text-[11px] font-medium text-md-on-surface-variant hover:text-md-on-surface hover:bg-white/[0.05] disabled:opacity-40 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3 h-3" />
               恢复默认
             </button>
           )}
-          <span className="text-xs px-2.5 py-0.5 rounded-full font-medium bg-md-surface-container-highest text-md-on-surface-variant">
+          <span className="text-xs px-2.5 py-0.5 rounded-full font-medium bg-white/[0.06] text-md-on-surface-variant">
             {state?.isCustom ? '自定义' : '默认'}
           </span>
         </div>
@@ -150,10 +150,10 @@ export default function AudioSourceSettings({ isOpen }: AudioSourceSettingsProps
               <div
                 key={source.id}
                 data-source-row={source.id}
-                className="flex items-center justify-between gap-3 rounded-2xl bg-md-surface-container-lowest border border-md-outline-variant/20 px-3.5 py-2.5"
+                className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.02] border border-white/[0.07] px-3.5 py-2.5"
               >
                 <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <span className="w-5 h-5 rounded-full bg-md-primary/15 text-md-primary text-[11px] font-semibold flex items-center justify-center shrink-0">
+                  <span className="w-5 h-5 rounded-full bg-white/[0.08] text-md-on-surface text-[11px] font-semibold flex items-center justify-center shrink-0">
                     {idx + 1}
                   </span>
                   <Icon className="w-4 h-4 text-md-on-surface-variant shrink-0" />

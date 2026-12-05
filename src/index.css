@@ -15,56 +15,56 @@ body {
 @theme {
   --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   
-  --color-md-surface: #0A080F;
-  --color-md-surface-dim: #07050A;
-  --color-md-surface-container-lowest: #040306;
-  --color-md-surface-container-low: #0F0D15;
-  --color-md-surface-container: #15131C;
-  --color-md-surface-container-high: #201E27;
-  --color-md-surface-container-highest: #2B2933;
+  --color-md-surface: #09090B;
+  --color-md-surface-dim: #070709;
+  --color-md-surface-container-lowest: #09090B;
+  --color-md-surface-container-low: #101012;
+  --color-md-surface-container: #161618;
+  --color-md-surface-container-high: #1E1E21;
+  --color-md-surface-container-highest: #27272A;
   
-  --color-md-on-surface: #F4EFF6;
-  --color-md-on-surface-variant: #D0C3D6;
+  --color-md-on-surface: #F4F4F5;
+  --color-md-on-surface-variant: #A1A1AA;
   
-  --color-md-primary: #10B981;
-  --color-md-on-primary: #003820;
-  --color-md-primary-container: #004D2D;
-  --color-md-on-primary-container: #A7F3D0;
+  --color-md-primary: #F4F4F5;
+  --color-md-on-primary: #09090B;
+  --color-md-primary-container: #27272A;
+  --color-md-on-primary-container: #FAFAFA;
   
-  --color-md-secondary: #34D399;
-  --color-md-on-secondary: #064E3B;
-  --color-md-secondary-container: #065F46;
-  --color-md-on-secondary-container: #D1FAE5;
+  --color-md-secondary: #D4D4D8;
+  --color-md-on-secondary: #09090B;
+  --color-md-secondary-container: #27272A;
+  --color-md-on-secondary-container: #F4F4F5;
   
-  --color-md-tertiary: #60A5FA;
-  --color-md-on-tertiary: #1E3A8A;
-  --color-md-tertiary-container: #1E40AF;
-  --color-md-on-tertiary-container: #DBEAFE;
+  --color-md-tertiary: #E4E4E7;
+  --color-md-on-tertiary: #09090B;
+  --color-md-tertiary-container: #27272A;
+  --color-md-on-tertiary-container: #F4F4F5;
   
   --color-md-error: #F87171;
-  --color-md-error-container: #7F1D1D;
+  --color-md-error-container: #3B181A;
   --color-md-on-error-container: #FEE2E2;
   
-  --color-md-outline: #9CA3AF;
-  --color-md-outline-variant: #374151;
+  --color-md-outline: #71717A;
+  --color-md-outline-variant: #27272A;
 }
 
 @utility glass-panel {
-  background-color: rgba(255, 255, 255, 0.03);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
-  border: 1px solid rgba(255, 255, 255, 0.05);
+  background-color: rgba(255, 255, 255, 0.02);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 @utility glass-panel-heavy {
-  background-color: rgba(255, 255, 255, 0.07);
-  backdrop-filter: blur(32px);
-  -webkit-backdrop-filter: blur(32px);
+  background-color: rgba(24, 24, 27, 0.88);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 @utility glass-border {
-  border-color: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.06);
 }
 
 @layer utilities {
@@ -116,7 +116,7 @@ body {
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: #10b981;
+  background: #71717a;
 }
 
 /* ===== Performance: GPU layer hints for heavy blur elements ===== */

@@ -37,8 +37,8 @@ const OfflineTrackItem: React.FC<OfflineTrackItemProps> = ({
 }) => {
   return (
     <div
-      className={`flex items-center gap-3 rounded-[20px] px-4 py-3 transition-colors border ${
-        isSelected ? 'bg-md-secondary-container/20 border-md-secondary-container/50' : 'bg-md-surface-container border-md-outline-variant/20 hover:bg-md-surface-container-highest'
+      className={`flex items-center gap-3 rounded-xl px-4 py-3 transition-colors border ${
+        isSelected ? 'bg-white/[0.06] border-white/25' : 'bg-white/[0.02] border-white/[0.06] hover:bg-white/[0.05]'
       }`}
     >
       <label className="flex shrink-0 items-center cursor-pointer">
@@ -65,7 +65,7 @@ const OfflineTrackItem: React.FC<OfflineTrackItemProps> = ({
             <div className="mt-0.5 truncate text-[12px] text-md-on-surface-variant opacity-80">{track.albumname}</div>
           </div>
           <div className="shrink-0 text-right pr-2">
-            <div className="mb-1 inline-flex rounded-full bg-md-primary/10 px-2.5 py-1 text-[11px] font-semibold text-md-primary">
+            <div className="mb-1 inline-flex rounded-full bg-white/[0.05] px-2.5 py-0.5 text-[11px] font-medium text-md-on-surface-variant">
               {track.audioQuality || "未知音质"}
             </div>
             <div className="text-[13px] font-medium text-md-on-surface-variant">{formatSize(track.audioSize)}</div>

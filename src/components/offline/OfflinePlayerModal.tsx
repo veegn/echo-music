@@ -62,136 +62,108 @@ const OfflinePlayerModal: React.FC<OfflinePlayerModalProps> = ({
         }}
       >
         <motion.div
-          initial={{ opacity: 0, y: 24, scale: 0.96 }}
+          initial={{ opacity: 0, y: 16, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 12, scale: 0.96 }}
-          transition={{ type: "spring", damping: 25, stiffness: 200 }}
-          className="relative w-full max-w-5xl overflow-hidden rounded-[40px] bg-[#0A080F]/90 shadow-2xl border border-white/5 text-md-on-surface"
+          exit={{ opacity: 0, y: 10, scale: 0.98 }}
+          transition={{ duration: 0.2 }}
+          className="relative w-full max-w-4xl overflow-hidden rounded-2xl bg-md-surface-container-low shadow-2xl border border-white/[0.08] text-md-on-surface"
         >
-          {/* Dynamic Spinning Glow Background Mesh */}
-          <div className="pointer-events-none absolute -inset-40 -z-10 overflow-hidden opacity-30">
-            <div className="absolute top-1/4 left-1/4 h-[70%] w-[70%] rounded-full bg-[radial-gradient(circle,rgba(16,185,129,0.2),transparent_60%)] blur-[80px] animate-pulse" />
-            <div className="absolute bottom-1/4 right-1/4 h-[70%] w-[70%] rounded-full bg-[radial-gradient(circle,rgba(96,165,250,0.15),transparent_60%)] blur-[80px] animate-pulse" />
-            <motion.img
-              key={track.songmid}
-              initial={{ opacity: 0, scale: 1.15 }}
-              animate={{ opacity: 0.2, scale: 1.15 }}
-              exit={{ opacity: 0, scale: 1.1 }}
-              transition={{ duration: 0.6 }}
-              src={track.coverUrl}
-              alt=""
-              className="absolute inset-0 h-full w-full object-cover blur-[120px] saturate-150"
-            />
-          </div>
-
-          <motion.button
+          <button
             onClick={onClose}
-            whileHover={{ scale: 1.08 }}
-            whileTap={{ scale: 0.92 }}
-            className="absolute right-6 top-6 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-white/5 text-md-on-surface hover:bg-white/10 hover:text-md-primary border border-white/10 transition-colors backdrop-blur-md shadow-lg cursor-pointer"
+            className="absolute right-5 top-5 z-20 flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.05] text-md-on-surface-variant hover:bg-white/[0.1] hover:text-md-on-surface border border-white/[0.08] transition-colors cursor-pointer"
             title="关闭播放器"
           >
-            <X className="h-5 w-5" />
-          </motion.button>
+            <X className="h-4 w-4" />
+          </button>
 
-          <div className="relative z-10 p-5 sm:p-8">
-            <div className="flex flex-col overflow-hidden rounded-[32px] glass-panel shadow-xl backdrop-blur-xl lg:min-h-[420px] lg:flex-row">
-              <div className="flex flex-1 flex-col justify-between p-6 sm:p-10">
+          <div className="relative z-10 p-5 sm:p-7">
+            <div className="flex flex-col overflow-hidden rounded-xl border border-white/[0.06] bg-white/[0.02] lg:flex-row">
+              <div className="flex flex-1 flex-col justify-between p-6 sm:p-8">
                 <div>
-                  <div className="mb-4 text-[11px] font-bold uppercase tracking-[0.24em] text-md-primary">
-                    Offline Library Track
-                  </div>
-                  <h2 className="text-[32px] font-black leading-tight tracking-tight text-md-on-surface sm:text-[40px] bg-clip-text text-transparent bg-gradient-to-r from-white via-white to-white/75">
+                  <h2 className="text-2xl font-semibold leading-tight tracking-tight text-md-on-surface sm:text-3xl">
                     {track.songname}
                   </h2>
-                  <p className="mt-3 text-[18px] font-semibold text-md-primary">{track.singer}</p>
-                  <p className="mt-1 text-[14px] text-md-on-surface-variant font-medium opacity-85">{track.albumname}</p>
+                  <p className="mt-2 text-base font-medium text-md-on-surface-variant">{track.singer}</p>
+                  <p className="mt-1 text-sm text-md-on-surface-variant/70">{track.albumname}</p>
                 </div>
 
-                <div className="mt-8">
-                  <div className="flex flex-wrap items-center justify-between gap-6">
-                    <div className="flex items-center gap-4">
-                      <motion.button
+                <div className="mt-7">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <button
                         onClick={onPlay}
-                        whileHover={{ scale: 1.04 }}
-                        whileTap={{ scale: 0.96 }}
-                        className="flex items-center gap-2.5 h-12 px-6 cursor-pointer rounded-full bg-md-primary text-md-on-primary text-[14px] font-bold shadow-lg shadow-md-primary/10 hover:bg-md-primary/95 transition-colors"
+                        className="flex items-center gap-2 h-10 px-5 cursor-pointer rounded-full bg-md-primary text-md-on-primary text-sm font-medium hover:bg-white transition-colors"
                         title="在播放器中播放"
                       >
                         <Play className="h-4 w-4 fill-current" />
                         立即播放
-                      </motion.button>
-                      <div className="text-[13px] font-semibold text-md-on-surface-variant bg-white/5 border border-white/5 px-3 py-1.5 rounded-full shadow-inner">
-                        缓存体积 {formatSize(track.audioSize)}
+                      </button>
+                      <div className="text-xs font-medium text-md-on-surface-variant bg-white/[0.04] border border-white/[0.06] px-3 py-1.5 rounded-full">
+                        {formatSize(track.audioSize)}
                       </div>
-                      <div className="text-[13px] font-semibold text-md-primary bg-md-primary/10 border border-md-primary/15 px-3 py-1.5 rounded-full shadow-inner">
+                      <div className="text-xs font-medium text-md-on-surface-variant bg-white/[0.04] border border-white/[0.06] px-3 py-1.5 rounded-full">
                         {track.audioQuality || "未知音质"}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3">
-                      <motion.button
+                    <div className="flex items-center gap-2">
+                      <button
                         onClick={onRecache}
                         disabled={busy !== null}
-                        whileHover={{ scale: 1.02 }}
-                        whileTap={{ scale: 0.98 }}
-                        className="flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-5 py-2.5 text-[14px] font-bold text-md-on-surface hover:bg-white/10 disabled:opacity-50 transition-colors shadow-md cursor-pointer"
+                        className="flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-4 py-2 text-xs font-medium text-md-on-surface hover:bg-white/[0.08] disabled:opacity-50 transition-colors cursor-pointer"
                       >
-                        <RefreshCw className={`h-4 w-4 ${busy === "refresh" ? "animate-spin" : ""}`} />
+                        <RefreshCw className={`h-3.5 w-3.5 ${busy === "refresh" ? "animate-spin" : ""}`} />
                         重新缓存
-                      </motion.button>
-                      <motion.button
+                      </button>
+                      <button
                         onClick={onDelete}
                         disabled={busy !== null}
-                        whileHover={{ scale: 1.02 }}
-                        whileTap={{ scale: 0.98 }}
-                        className="flex items-center gap-2 rounded-full border border-md-error/20 bg-md-error/10 px-5 py-2.5 text-[14px] font-bold text-md-error hover:bg-md-error/20 disabled:opacity-50 transition-colors shadow-md cursor-pointer"
+                        className="flex items-center gap-1.5 rounded-full border border-md-error/25 bg-md-error/10 px-4 py-2 text-xs font-medium text-md-error hover:bg-md-error/20 disabled:opacity-50 transition-colors cursor-pointer"
                       >
-                        <Trash2 className="h-4 w-4" />
+                        <Trash2 className="h-3.5 w-3.5" />
                         删除缓存
-                      </motion.button>
+                      </button>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Album art cover floating frame */}
-              <div className="relative flex items-center justify-center p-6 lg:p-10 lg:w-80 xl:w-96 shrink-0 bg-white/2 border-l border-white/5">
-                <div className="relative aspect-square w-full max-w-[260px] overflow-hidden rounded-[24px] shadow-2xl border border-white/10">
+              {/* Album art cover frame */}
+              <div className="relative flex items-center justify-center p-6 lg:p-8 lg:w-72 shrink-0 border-t lg:border-t-0 lg:border-l border-white/[0.06]">
+                <div className="relative aspect-square w-full max-w-[220px] overflow-hidden rounded-xl ring-1 ring-white/[0.08]">
                   <img
                     src={track.coverUrl}
                     alt={track.songname}
                     className="h-full w-full object-cover"
                   />
                 </div>
-                <div className="absolute inset-0 bg-md-surface-dim/10 mix-blend-overlay pointer-events-none" />
               </div>
             </div>
 
-            <div className="mt-8 rounded-[28px] glass-panel p-6 sm:p-8 shadow-inner">
-              <div className="mb-4 flex items-center gap-2 text-[15px] font-bold text-md-primary">
-                <Disc3 className="h-5 w-5" />
+            <div className="mt-5 rounded-xl border border-white/[0.06] bg-white/[0.02] p-5 sm:p-6">
+              <div className="mb-3 flex items-center gap-2 text-sm font-medium text-md-on-surface">
+                <Disc3 className="h-4 w-4 text-md-on-surface-variant" />
                 离线简介
               </div>
-              <p className="text-[14px] leading-relaxed text-md-on-surface-variant font-medium">
+              <p className="text-xs sm:text-sm leading-relaxed text-md-on-surface-variant">
                 {track.intro || "暂无离线简介。"}
               </p>
-              <div className="mt-6 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-                <div className="glass-panel rounded-[20px] p-5 shadow-sm hover:scale-[1.02] hover:bg-white/5 hover:border-white/15 transition-all duration-300">
-                  <div className="text-[11px] font-bold uppercase tracking-widest text-md-on-surface-variant opacity-80">缓存时间</div>
-                  <div className="mt-2 font-semibold text-md-on-surface">{formatTime(track.cachedAt)}</div>
+              <div className="mt-5 grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-xl border border-white/[0.05] bg-white/[0.015] p-3.5">
+                  <div className="text-[11px] font-medium text-md-on-surface-variant">缓存时间</div>
+                  <div className="mt-1.5 font-medium text-md-on-surface">{formatTime(track.cachedAt)}</div>
                 </div>
-                <div className="glass-panel rounded-[20px] p-5 shadow-sm hover:scale-[1.02] hover:bg-white/5 hover:border-white/15 transition-all duration-300">
-                  <div className="text-[11px] font-bold uppercase tracking-widest text-md-on-surface-variant opacity-80">最近播放</div>
-                  <div className="mt-2 font-semibold text-md-on-surface">{formatTime(track.lastPlayedAt)}</div>
+                <div className="rounded-xl border border-white/[0.05] bg-white/[0.015] p-3.5">
+                  <div className="text-[11px] font-medium text-md-on-surface-variant">最近播放</div>
+                  <div className="mt-1.5 font-medium text-md-on-surface">{formatTime(track.lastPlayedAt)}</div>
                 </div>
-                <div className="glass-panel rounded-[20px] p-5 shadow-sm hover:scale-[1.02] hover:bg-white/5 hover:border-white/15 transition-all duration-300">
-                  <div className="text-[11px] font-bold uppercase tracking-widest text-md-on-surface-variant opacity-80">音频质量</div>
-                  <div className="mt-2 font-semibold text-md-on-surface">{track.audioQuality || "未知音质"}</div>
+                <div className="rounded-xl border border-white/[0.05] bg-white/[0.015] p-3.5">
+                  <div className="text-[11px] font-medium text-md-on-surface-variant">音频质量</div>
+                  <div className="mt-1.5 font-medium text-md-on-surface">{track.audioQuality || "未知音质"}</div>
                 </div>
-                <div className="glass-panel rounded-[20px] p-5 shadow-sm hover:scale-[1.02] hover:bg-white/5 hover:border-white/15 transition-all duration-300">
-                  <div className="text-[11px] font-bold uppercase tracking-widest text-md-on-surface-variant opacity-80">歌曲 MID</div>
-                  <div className="mt-2 break-all font-semibold text-md-on-surface">{track.songmid}</div>
+                <div className="rounded-xl border border-white/[0.05] bg-white/[0.015] p-3.5">
+                  <div className="text-[11px] font-medium text-md-on-surface-variant">歌曲 MID</div>
+                  <div className="mt-1.5 break-all font-medium text-md-on-surface">{track.songmid}</div>
                 </div>
               </div>
             </div>
